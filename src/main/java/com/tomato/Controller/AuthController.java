@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.tomato.Config.JwtUtil;
+import com.tomato.DTO.LoginRequest;
 import com.tomato.DTO.RegisterRequest;
 import com.tomato.Repository.CustomerProfileRepository;
 import com.tomato.Repository.RestaurantRepository;
@@ -95,15 +96,15 @@ public class AuthController {
 	}
 
 	@PostMapping("/login")
-	public ResponseEntity<?> login(@RequestBody Map<String,String> req) {
-		if (req.get("email") == null || req.get("password") == null) {
-			return ResponseEntity.status(400).body(Map.of("error", "Invalid input"));
-		}
-		var opt = userRepo.findByEmail(req.get("email"));
-		if (opt.isEmpty() || !encoder.matches(req.get("password"), opt.get().getPassword())) {
-			return ResponseEntity.status(401).body(Map.of("error", "Invalid credentials"));
-		}
-		User db = opt.get();
-		return ResponseEntity.ok(Map.of("id", db.getId(), "token", jwtUtil.generate(db.getEmail(), db.getRole().name()), "role", db.getRole().name(), "email", db.getEmail()));
+	public ResponseEntity<?> login(@RequestBody LoginRequest req) {
+	    if (req.getEmail() == null || req.getPassword() == null) {
+	        return ResponseEntity.status(400).body(Map.of("error", "Invalid input"));
+	    }
+	    var opt = userRepo.findByEmail(req.getEmail());
+	    if (opt.isEmpty() || !encoder.matches(req.getPassword(), opt.get().getPassword())) {
+	        return ResponseEntity.status(401).body(Map.of("error", "Invalid credentials"));
+	    }
+	    User db = opt.get();
+	    return ResponseEntity.ok(Map.of("id", db.getId(), "token", jwtUtil.generate(db.getEmail(), db.getRole().name()), "role", db.getRole().name(), "email", db.getEmail()));
 	}
 }
