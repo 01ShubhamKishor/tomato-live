@@ -1,16 +1,19 @@
 package com.tomato.Controller;
 
+
 import com.tomato.DTO.CreateOrderRequest;
 import com.tomato.DTO.OrderStatusUpdateRequest;
 import com.tomato.Repository.OrderRepository;
 import com.tomato.Repository.RestaurantRepository;
-import com.tomato.service.DispatchService;
+import com.tomato.Repository.RiderLocationRepository;
+import com.tomato.Repository.RiderOfferRepository;
 import com.tomato.model.Order;
 import com.tomato.model.OrderStatus;
+import com.tomato.model.RiderLocation;
+import com.tomato.model.RiderOffer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-
 import java.time.Instant;
 import java.util.*;
 
@@ -20,7 +23,9 @@ public class OrderController {
 
     @Autowired OrderRepository orders;
     @Autowired RestaurantRepository restaurants;
-    @Autowired DispatchService dispatch;
+    @Autowired RiderLocationRepository riderLocations;
+    @Autowired RiderOfferRepository offers;
+   
 
     // POST /api/orders - Order creation
     @PostMapping
@@ -122,6 +127,10 @@ public class OrderController {
         if (next == OrderStatus.ACCEPTED) o.setAcceptedAt(Instant.now());
         if (next == OrderStatus.READY) {
             o.setReadyAt(Instant.now());
+            orders.save(o);
+            // READY hote hi sabse paas wale rider ko offer bhejo
+            dispatchToNearestRider(o);
+            return ResponseEntity.ok(orderToMap(o));
         }
         if (next == OrderStatus.PICKED_UP) o.setPickedUpAt(Instant.now());
         if (next == OrderStatus.DELIVERED) o.setDeliveredAt(Instant.now());
@@ -165,5 +174,50 @@ public class OrderController {
         m.put("deliveryLng", o.getDeliveryLng());
         m.put("totalAmount", o.getTotalAmount());
         return m;
+    }
+    //helping function for nearest rider finding
+ // M4 - Dispatch - Sabse paas wala khaali rider dhoondo
+    private void dispatchToNearestRider(Order o) {
+        // 1. Pehle check kar - Kya is order ka koi PENDING offer pehle se hai? Agar hai to naya mat banao - Niyam 1
+        if (offers.findByOrderIdAndStatus(o.getId(), "PENDING").isPresent()) return;
+
+        // 2. Saare rider ki location lo
+        var allLocs = riderLocations.findAll();
+        RiderLocation best = null;
+        double bestDist = Double.MAX_VALUE;
+
+        for (RiderLocation loc : allLocs) {
+            // 60 sec wala OFFLINE check - OFFLINE rider ko offer mat bhejo
+            long secAgo = java.time.Duration.between(loc.getUpdatedAt(), Instant.now()).getSeconds();
+            if (secAgo > 60) {
+            	continue;
+            }
+
+            // 3. Capacity check - Is rider ke paas pehle se 2 PENDING offer to nahi hain? - Niyam 2
+            long active = offers.countByRiderIdAndStatus(loc.getRiderId(), "PENDING");
+            // Aur is rider ke paas kitne PICKED_UP order hain, wo bhi check karo
+            long pickedUp = orders.findAll().stream()
+                .filter(ord -> loc.getRiderId().equals(ord.getRiderId()) && ord.getStatus() == OrderStatus.PICKED_UP)
+                .count();
+            if (active + pickedUp >= 2) continue; // Capacity full hai, isko skip karo
+
+            // 4. Distance nikalo - Restaurant se Rider kitna door hai
+            double d = Math.sqrt(Math.pow(loc.getLat() - o.getRestaurantLat(), 2) + Math.pow(loc.getLng() - o.getRestaurantLng(), 2));
+            if (d < bestDist) {
+                bestDist = d;
+                best = loc;
+            }
+        }
+
+        if (best == null) return; // Koi rider khaali nahi hai, offer nahi banega
+
+        // 5. Offer banao - 30 sec ke liye
+        RiderOffer offer = new RiderOffer();
+        offer.setOrderId(o.getId());
+        offer.setRiderId(best.getRiderId());
+        offer.setStatus("PENDING");
+        offer.setCreatedAt(Instant.now());
+        offer.setExpiresAt(Instant.now().plusSeconds(30));
+        offers.save(offer);
     }
 }
