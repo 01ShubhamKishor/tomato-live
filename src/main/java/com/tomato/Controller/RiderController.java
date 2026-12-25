@@ -1,15 +1,13 @@
 package com.tomato.Controller;
 
 import com.tomato.DTO.LocationRequest;
-import com.tomato.Repository.RiderLocationRepository;
-import com.tomato.model.RiderLocation;
+import com.tomato.service.RiderService;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.Duration;
-import java.time.Instant;
 import java.util.Map;
 
 @RestController
@@ -17,52 +15,35 @@ import java.util.Map;
 @SecurityRequirement(name = "bearerAuth")
 public class RiderController {
 
-    @Autowired RiderLocationRepository riderLocations;
+    @Autowired
+    private RiderService riderService;
 
-    // POST /api/riders/{id}/location - Rider har 5 sec me bhejega
+    @Operation(summary = "Update rider location (Allowed: RIDER, ADMIN)")
     @PostMapping("/{id}/location")
-    public ResponseEntity<?> updateLocation(@PathVariable Long id, @RequestBody LocationRequest req) {
-        if (req.getLat() == null || req.getLng() == null) {
-            return ResponseEntity.status(400).body(Map.of("error", "Invalid input"));
-        }
-
-        // Agar pehle se hai to update kar, nahi to naya bana
-        RiderLocation loc = riderLocations.findByRiderId(id).orElse(new RiderLocation());
-        loc.setRiderId(id);
-        loc.setLat(req.getLat());
-        loc.setLng(req.getLng());
-        loc.setUpdatedAt(Instant.now()); // Abhi ka time save kar liya, isi se OFFLINE check hoga
-        riderLocations.save(loc);
-
-        return ResponseEntity.ok(Map.of(
-            "riderId", id,
-            "lat", loc.getLat(),
-            "lng", loc.getLng(),
-            "status", "ONLINE",
-            "updatedAt", loc.getUpdatedAt().toString()
-        ));
+    public ResponseEntity<Map<String, Object>> updateLocation(
+            @PathVariable Long id,
+            @RequestBody LocationRequest req) {
+        return ResponseEntity.ok(riderService.updateLocation(id, req));
     }
 
-    // GET /api/riders/{id}/location - Rider ONLINE hai ya OFFLINE, ye check karne ke liye
+    @Operation(summary = "Get rider location & status (Allowed: Assigned CUSTOMER/RESTAURANT, own RIDER, ADMIN)")
     @GetMapping("/{id}/location")
-    public ResponseEntity<?> getLocation(@PathVariable Long id) {
-        var opt = riderLocations.findByRiderId(id);
-        if (opt.isEmpty()) {
-            return ResponseEntity.status(404).body(Map.of("error", "Rider location not found"));
-        }
+    public ResponseEntity<Map<String, Object>> getLocation(@PathVariable Long id) {
+        return ResponseEntity.ok(riderService.getLocation(id));
+    }
+    
+    @PostMapping("/offers/{offerId}/accept")
+    public ResponseEntity<Map<String,Object>> acceptOffer(@PathVariable Long offerId) {
+        return ResponseEntity.ok(riderService.acceptOffer(offerId));
+    }
 
-        RiderLocation loc = opt.get();
-        // 60 sec wala rule - Abhi ka time - Last update > 60 sec to OFFLINE
-        long secondsAgo = Duration.between(loc.getUpdatedAt(), Instant.now()).getSeconds();
-        String status = secondsAgo > 60 ? "OFFLINE" : "ONLINE";
-
-        return ResponseEntity.ok(Map.of(
-            "riderId", id,
-            "lat", loc.getLat(),
-            "lng", loc.getLng(),
-            "status", status,
-            "lastSeenSecondsAgo", secondsAgo,
-            "updatedAt", loc.getUpdatedAt().toString()
-        ));
+    @GetMapping("/{id}/offers")
+    public ResponseEntity<Map<String,Object>> getOffers(@PathVariable Long id) {
+        return ResponseEntity.ok(riderService.getOffers(id));
+    }
+    
+    @PostMapping("/offers/{offerId}/reject")
+    public ResponseEntity<Map<String,Object>> rejectOffer(@PathVariable Long offerId) {
+        return ResponseEntity.ok(riderService.rejectOffer(offerId));
     }
 }

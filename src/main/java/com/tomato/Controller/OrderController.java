@@ -36,4 +36,8 @@ public class OrderController {
     public ResponseEntity<Map<String, Object>> get(@PathVariable Long id) {
         return ResponseEntity.ok(orderService.getOrderById(id));
     }
+    @GetMapping("/{id}/summary")
+    public ResponseEntity<Map<String, Object>> summary(@PathVariable Long id) {
+        return ResponseEntity.ok(orderService.getOrderSummary(id));
+    }
 }
