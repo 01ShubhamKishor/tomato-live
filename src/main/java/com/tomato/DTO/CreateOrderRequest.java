@@ -1,39 +1,77 @@
 package com.tomato.DTO;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 
-@JsonInclude(JsonInclude.Include.NON_NULL)
 public class CreateOrderRequest {
 
-    // Required - Kaunsa Customer order kar raha hai - User id
-    private Long customerId;
 
-    // Required - Kaunse Restaurant se order kar raha hai - Restaurant table ka id
-    // Eval me jo restaurantId milta hai wahi bhejega tester
+
+    @NotNull(message = "Restaurant ID is required")
     private Long restaurantId;
 
-    // Optional - Kya-kya khana hai, JSON string me
-    // Example: "[{\"name\":\"Biryani\",\"qty\":2}]"
+    @NotBlank(message = "Items JSON is required")
     private String itemsJson;
 
-    // Optional - Total bill
-    private Double totalAmount;
+    @NotNull(message = "Total amount is required")
+    @Positive(message = "Total amount must be greater than 0")
+    private Double totalAmount; // agar Double hai to bhi @Positive kaam karega
 
-    // Required - Delivery kahan karna hai
-    // Customer ka ghar / current location
+    @NotNull(message = "Delivery latitude is required")
     private Double deliveryLat;
 
-    // Required - Delivery longitude
+    @NotNull(message = "Delivery longitude is required")
     private Double deliveryLng;
 
-    // Optional - Delivery ka full address
+    @NotBlank(message = "Delivery address is required")
     private String deliveryAddress;
 
-    public Long getCustomerId(){return customerId;} public void setCustomerId(Long c){this.customerId=c;}
-    public Long getRestaurantId(){return restaurantId;} public void setRestaurantId(Long r){this.restaurantId=r;}
-    public String getItemsJson(){return itemsJson;} public void setItemsJson(String s){this.itemsJson=s;}
-    public Double getTotalAmount(){return totalAmount;} public void setTotalAmount(Double v){this.totalAmount=v;}
-    public Double getDeliveryLat(){return deliveryLat;} public void setDeliveryLat(Double v){this.deliveryLat=v;}
-    public Double getDeliveryLng(){return deliveryLng;} public void setDeliveryLng(Double v){this.deliveryLng=v;}
-    public String getDeliveryAddress(){return deliveryAddress;} public void setDeliveryAddress(String s){this.deliveryAddress=s;}
+    public Long getRestaurantId() {
+        return restaurantId;
+    }
+
+    public void setRestaurantId(Long restaurantId) {
+        this.restaurantId = restaurantId;
+    }
+
+    public String getItemsJson() {
+        return itemsJson;
+    }
+
+    public void setItemsJson(String itemsJson) {
+        this.itemsJson = itemsJson;
+    }
+
+    public Double getTotalAmount() {
+        return totalAmount;
+    }
+
+    public void setTotalAmount(Double totalAmount) {
+        this.totalAmount = totalAmount;
+    }
+
+    public Double getDeliveryLat() {
+        return deliveryLat;
+    }
+
+    public void setDeliveryLat(Double deliveryLat) {
+        this.deliveryLat = deliveryLat;
+    }
+
+    public Double getDeliveryLng() {
+        return deliveryLng;
+    }
+
+    public void setDeliveryLng(Double deliveryLng) {
+        this.deliveryLng = deliveryLng;
+    }
+
+    public String getDeliveryAddress() {
+        return deliveryAddress;
+    }
+
+    public void setDeliveryAddress(String deliveryAddress) {
+        this.deliveryAddress = deliveryAddress;
+    }
 }

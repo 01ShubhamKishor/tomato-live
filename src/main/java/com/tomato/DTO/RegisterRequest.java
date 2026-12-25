@@ -1,104 +1,79 @@
 package com.tomato.DTO;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.tomato.model.Role;
 
-@JsonInclude(JsonInclude.Include.NON_NULL)
 public class RegisterRequest {
+	private String email;
+	private String password;
+	private Role role;
+	private String name;
+	private String address;
+	private Double lat;
+	private Double lng;
 	
-    // Required for ALL roles - CUSTOMER, RESTAURANT, RIDER, ADMIN
-    private String email;
 
-    // Required for ALL roles - CUSTOMER, RESTAURANT, RIDER, ADMIN
-    private String password;
+	@JsonAnySetter
+	public void handleUnknownField(String key, Object value) {
+		throw new IllegalArgumentException("Unknown field '" + key + "' is not allowed in request");
+	}
 
-    // Required for ALL roles - Must be one of: CUSTOMER, RESTAURANT, RIDER, ADMIN
-    private Role role;
-
-    // Only for RIDER 
-    // Optional, default is 2 if not provided
-    private Integer capacity;
-
-    // For RESTAURANT - Restaurant name
-    // For CUSTOMER - Customer full name
-    // Not used for RIDER, ADMIN
-    private String name;
-
-    // For RESTAURANT - Fixed location of restaurant, used for Dispatch to find nearest rider
-    // For CUSTOMER - Home / delivery location, used as default delivery address
-    // Not used for RIDER at register time - Rider live location comes from /api/riders/{id}/location API
-    private Double lat;
-
-    // For RESTAURANT - Fixed longitude of restaurant
-    // For CUSTOMER - Home / delivery longitude
-    private Double lng;
-
-    // For RESTAURANT - Restaurant full address
-    // For CUSTOMER - Customer delivery address
-    private String address;
-
-
+	// Getters and Setters
 	public String getEmail() {
 		return email;
 	}
 
-	public void setEmail(String e) {
-		this.email = e;
+	public void setEmail(String email) {
+		this.email = email;
 	}
 
 	public String getPassword() {
 		return password;
 	}
 
-	public void setPassword(String p) {
-		this.password = p;
+	public void setPassword(String password) {
+		this.password = password;
 	}
 
 	public Role getRole() {
 		return role;
 	}
 
-	public void setRole(Role r) {
-		this.role = r;
-	}
-
-	public Integer getCapacity() {
-		return capacity;
-	}
-
-	public void setCapacity(Integer c) {
-		this.capacity = c;
+	public void setRole(Role role) {
+		this.role = role;
 	}
 
 	public String getName() {
 		return name;
 	}
 
-	public void setName(String n) {
-		this.name = n;
-	}
-
-	public Double getLat() {
-		return lat;
-	}
-
-	public void setLat(Double l) {
-		this.lat = l;
-	}
-
-	public Double getLng() {
-		return lng;
-	}
-
-	public void setLng(Double l) {
-		this.lng = l;
+	public void setName(String name) {
+		this.name = name;
 	}
 
 	public String getAddress() {
 		return address;
 	}
 
-	public void setAddress(String a) {
-		this.address = a;
+	public void setAddress(String address) {
+		this.address = address;
 	}
+
+	public Double getLat() {
+		return lat;
+	}
+
+	public void setLat(Double lat) {
+		this.lat = lat;
+	}
+
+	public Double getLng() {
+		return lng;
+	}
+
+	public void setLng(Double lng) {
+		this.lng = lng;
+	}
+
+	
 }

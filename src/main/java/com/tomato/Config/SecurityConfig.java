@@ -22,10 +22,9 @@ public class SecurityConfig {
 	@Bean
 	public SecurityFilterChain filter(HttpSecurity http) throws Exception {
 		http.csrf(c -> c.disable()).sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-				.authorizeHttpRequests(a -> a
-						.requestMatchers("/api/auth/**", "/api/eval/**", "/api/payments/webhook", "/api/support/ask",
-								"/docs/**", "/v3/api-docs/**", "/swagger-ui/**", "/api/riders/*/offers")
-						.permitAll().anyRequest().authenticated())
+				.authorizeHttpRequests(a -> a.requestMatchers("/api/auth/**", "/api/eval/**", "/api/payments/webhook",
+						"/api/support/ask", "/docs/**", "/v3/api-docs/**", "/swagger-ui/**", "/api/riders/*/offers",
+						"/api/orders/*/track").permitAll().anyRequest().authenticated())
 				.addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
 		return http.build();
 	}
