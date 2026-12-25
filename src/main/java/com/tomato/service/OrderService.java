@@ -85,7 +85,6 @@ public class OrderService {
 
         return orderToMap(orders.saveAndFlush(o));
     }
-
     @Transactional
     public Map<String, Object> updateOrderStatus(Long id, OrderStatusUpdateRequest body) {
         Order o = orders.findById(id)
@@ -113,6 +112,10 @@ public class OrderService {
                 throw new ApiException("Access denied: This order does not belong to your restaurant", HttpStatus.FORBIDDEN);
             if (role.equals("RIDER") && (o.getRiderId() == null || !getLoggedInRiderId().equals(o.getRiderId())))
                 throw new ApiException("Access denied: This order is not assigned to you", HttpStatus.FORBIDDEN);
+
+            // Order can be accepted only after payment succeeds
+            if (next == OrderStatus.ACCEPTED && !"succeeded".equalsIgnoreCase(o.getPaymentStatus()))
+                throw new ApiException("Order cannot be accepted before payment succeeds", HttpStatus.CONFLICT);
         }
 
         o.setStatus(next);

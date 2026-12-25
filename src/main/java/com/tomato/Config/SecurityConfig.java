@@ -21,7 +21,17 @@ public class SecurityConfig {
 
 	@Bean
 	public SecurityFilterChain filter(HttpSecurity http) throws Exception {
-		http.csrf(c -> c.disable()).sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+		http.csrf(c -> c.disable()).sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))				.exceptionHandling(e -> e
+				.authenticationEntryPoint((req, res, ex) -> {
+					res.setStatus(401);
+					res.setContentType("application/json");
+					res.getWriter().write("{\"error\":\"Unauthorized\"}");
+				})
+				.accessDeniedHandler((req, res, ex) -> {
+					res.setStatus(403);
+					res.setContentType("application/json");
+					res.getWriter().write("{\"error\":\"Forbidden\"}");
+				}))
 				.authorizeHttpRequests(a -> a.requestMatchers("/api/auth/**", "/api/eval/**", "/api/payments/webhook",
 						"/api/support/ask", "/docs/**", "/v3/api-docs/**", "/swagger-ui/**", "/api/riders/*/offers",
 						"/api/orders/*/track").permitAll().anyRequest().authenticated())

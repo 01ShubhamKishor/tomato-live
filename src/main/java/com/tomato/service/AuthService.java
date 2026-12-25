@@ -113,6 +113,9 @@ public class AuthService {
                     HttpStatus.BAD_REQUEST
                 );
             }
+            if (req.getLat() < -90 || req.getLat() > 90 || req.getLng() < -180 || req.getLng() > 180) {
+                throw new ApiException("Invalid coordinates: lat must be -90 to 90 and lng -180 to 180", HttpStatus.BAD_REQUEST);
+            }
         }
 
         if (role == Role.RIDER) {
