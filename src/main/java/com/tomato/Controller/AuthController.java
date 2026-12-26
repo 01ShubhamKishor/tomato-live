@@ -11,6 +11,7 @@ import com.tomato.DTO.LoginRequest;
 import com.tomato.DTO.RegisterRequest;
 import com.tomato.service.AuthService;
 
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 
 @RestController
@@ -21,11 +22,13 @@ public class AuthController {
     private AuthService authService;
 
     @PostMapping("/register")
+    @Operation(summary = "Register a new customer, restaurant or rider")
     public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED).body(authService.register(req));
     }
 
     @PostMapping("/login")
+    @Operation(summary = "Login and get a JWT token")
     public ResponseEntity<?> login(@Valid @RequestBody LoginRequest req) {
         return ResponseEntity.ok(authService.login(req));
     }
