@@ -1,6 +1,5 @@
 package com.tomato.service;
 
-
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
@@ -23,27 +22,29 @@ public class DispatchWorker {
 		queue.offer(orderId);
 	}
 
-	// Worker thread keeps running in background and picks orders from queue
+	// Ten worker threads, so ten orders find a rider at the same time
 	@PostConstruct
 	public void startWorker() {
-		Thread workerThread = new Thread(new Runnable() {
-			public void run() {
-				while (true) {
-					try {
-						Long orderId = queue.take();
+		for (int i = 0; i < 10; i++) {
+			Thread workerThread = new Thread(new Runnable() {
+				public void run() {
+					while (true) {
+						try {
+							Long orderId = queue.take();
 
-						// Small wait so the READY status is saved in DB first
-						Thread.sleep(200);
+							// Small wait so the READY status is saved in DB first
+							Thread.sleep(200);
 
-						riderService.dispatchToNextRider(orderId);
-					} catch (Exception e) {
-						// One order failing should not stop the worker
-						System.out.println("Dispatch failed: " + e.getMessage());
+							riderService.dispatchToNextRider(orderId);
+						} catch (Exception e) {
+							// One order failing should not stop the worker
+							System.out.println("Dispatch failed: " + e.getMessage());
+						}
 					}
 				}
-			}
-		});
-		workerThread.setDaemon(true);
-		workerThread.start();
+			});
+			workerThread.setDaemon(true);
+			workerThread.start();
+		}
 	}
 }
