@@ -1,5 +1,19 @@
 package com.tomato.service;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.tomato.DTO.CreateOrderRequest;
 import com.tomato.DTO.OrderStatusUpdateRequest;
 import com.tomato.Exception.ApiException;
@@ -16,470 +30,397 @@ import com.tomato.model.Restaurant;
 import com.tomato.model.RiderOffer;
 import com.tomato.model.RiderProfile;
 import com.tomato.model.User;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.geo.Circle;
-import org.springframework.data.geo.Distance;
-import org.springframework.data.geo.GeoResult;
-import org.springframework.data.geo.GeoResults;
-import org.springframework.data.geo.Metrics;
-import org.springframework.data.geo.Point;
-import org.springframework.data.redis.connection.RedisGeoCommands;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.http.HttpStatus;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 
 @Service
 public class OrderService {
 
-    private static final String RIDER_GEO_KEY = "riders:geo";
-    private static final String RIDER_LAST_SEEN_PREFIX = "rider:last_seen:";
+	@Autowired
+	private OrderRepository orders;
 
-    @Autowired private OrderRepository orders;
-    @Autowired private RestaurantRepository restaurants;
-    @Autowired private RiderOfferRepository offers;
-    @Autowired private RiderProfileRepository riderRepo;
-    @Autowired private UserRepository userRepo;
-    @Autowired private CustomerProfileRepository customerRepo;
-    @Autowired private StringRedisTemplate redisTemplate;
+	@Autowired
+	private RestaurantRepository restaurants;
 
-    @Transactional
-    public Map<String, Object> createOrder(String idempotencyKey, CreateOrderRequest req) {
+	@Autowired
+	private RiderOfferRepository offers;
 
-        if (idempotencyKey == null || idempotencyKey.isBlank()) {
-            throw new ApiException("Idempotency-Key header is required", HttpStatus.BAD_REQUEST);
-        }
+	@Autowired
+	private RiderProfileRepository riderRepo;
 
-        String role = getLoggedInUserRole();
-        if (role.equals("CUSTOMER") == false) {
-            throw new ApiException("Only customer can place order", HttpStatus.FORBIDDEN);
-        }
+	@Autowired
+	private UserRepository userRepo;
 
-        Long customerId = getLoggedInCustomerId();
+	@Autowired
+	private CustomerProfileRepository customerRepo;
 
-        Optional<Order> existing = orders.findByIdempotencyKey(idempotencyKey);
-        if (existing.isPresent()) {
-            Order oldOrder = existing.get();
-            if (oldOrder.getCustomerId().equals(customerId) == false) {
-                throw new ApiException("Idempotency-Key already used", HttpStatus.CONFLICT);
-            }
-            return orderToMap(oldOrder);
-        }
+	@Autowired
+	private RiderService riderService;
 
-        if (req.getRestaurantId() == null) {
-            throw new ApiException("restaurantId is required", HttpStatus.BAD_REQUEST);
-        }
-        if (req.getItemsJson() == null || req.getItemsJson().isBlank()) {
-            throw new ApiException("itemsJson is required", HttpStatus.BAD_REQUEST);
-        }
-        if (req.getTotalAmount() == null || req.getTotalAmount() <= 0) {
-            throw new ApiException("totalAmount must be greater than 0", HttpStatus.BAD_REQUEST);
-        }
-        if (req.getDeliveryLat() == null || req.getDeliveryLng() == null) {
-            throw new ApiException("deliveryLat and deliveryLng are required", HttpStatus.BAD_REQUEST);
-        }
-        if (req.getDeliveryLat() == 0.0 || req.getDeliveryLng() == 0.0) {
-            throw new ApiException("deliveryLat and deliveryLng cannot be 0", HttpStatus.BAD_REQUEST);
-        }
-        if (req.getDeliveryLat() < -90 || req.getDeliveryLat() > 90) {
-            throw new ApiException("deliveryLat must be -90 to 90", HttpStatus.BAD_REQUEST);
-        }
-        if (req.getDeliveryLng() < -180 || req.getDeliveryLng() > 180) {
-            throw new ApiException("deliveryLng must be -180 to 180", HttpStatus.BAD_REQUEST);
-        }
-        if (req.getDeliveryAddress() == null || req.getDeliveryAddress().isBlank()) {
-            throw new ApiException("deliveryAddress is required", HttpStatus.BAD_REQUEST);
-        }
+	@Transactional
+	public Map<String, Object> createOrder(String idempotencyKey, CreateOrderRequest req) {
 
-        Restaurant restaurant = null;
-        Optional<Restaurant> byId = restaurants.findById(req.getRestaurantId());
-        if (byId.isPresent()) {
-            restaurant = byId.get();
-        } else {
-            Optional<Restaurant> byUserId = restaurants.findByUserId(req.getRestaurantId());
-            if (byUserId.isPresent()) {
-                restaurant = byUserId.get();
-            }
-        }
-        if (restaurant == null) {
-            throw new ApiException("Restaurant not found", HttpStatus.NOT_FOUND);
-        }
+		if (idempotencyKey == null || idempotencyKey.isBlank()) {
+			throw new ApiException("Idempotency-Key header is required", HttpStatus.BAD_REQUEST);
+		}
 
-        Order o = new Order();
-        o.setCustomerId(customerId);
-        o.setRestaurantId(restaurant.getId());
-        o.setItemsJson(req.getItemsJson());
-        o.setTotalAmount(req.getTotalAmount());
-        o.setDeliveryLat(req.getDeliveryLat());
-        o.setDeliveryLng(req.getDeliveryLng());
-        o.setDeliveryAddress(req.getDeliveryAddress());
-        o.setIdempotencyKey(idempotencyKey);
-        o.setStatus(OrderStatus.PLACED);
-        o.setPaymentStatus("PENDING");
-        o.setCreatedAt(Instant.now());
+		String role = getLoggedInUserRole();
+		if (role.equals("CUSTOMER") == false) {
+			throw new ApiException("Only customer can place order", HttpStatus.FORBIDDEN);
+		}
 
-        Order saved = orders.saveAndFlush(o);
-        return orderToMap(saved);
-    }
+		Long customerId = myProfileId();
 
-    @Transactional
-    public Map<String, Object> updateOrderStatus(Long id, OrderStatusUpdateRequest body) {
+		// Same idempotency key means this order was already created, return the old one
+		Optional<Order> existing = orders.findByIdempotencyKey(idempotencyKey);
+		if (existing.isPresent()) {
+			Order oldOrder = existing.get();
+			if (oldOrder.getCustomerId().equals(customerId) == false) {
+				throw new ApiException("Idempotency-Key already used", HttpStatus.CONFLICT);
+			}
+			return orderToMap(oldOrder);
+		}
 
-        Optional<Order> found = orders.findById(id);
-        if (found.isPresent() == false) {
-            throw new ApiException("Order not found", HttpStatus.NOT_FOUND);
-        }
-        Order o = found.get();
+		if (req.getRestaurantId() == null) {
+			throw new ApiException("restaurantId is required", HttpStatus.BAD_REQUEST);
+		}
+		if (req.getItemsJson() == null || req.getItemsJson().isBlank()) {
+			throw new ApiException("itemsJson is required", HttpStatus.BAD_REQUEST);
+		}
+		if (req.getTotalAmount() == null || req.getTotalAmount() <= 0) {
+			throw new ApiException("totalAmount must be greater than 0", HttpStatus.BAD_REQUEST);
+		}
+		if (req.getDeliveryLat() == null || req.getDeliveryLng() == null) {
+			throw new ApiException("deliveryLat and deliveryLng are required", HttpStatus.BAD_REQUEST);
+		}
+		if (req.getDeliveryLat() == 0.0 || req.getDeliveryLng() == 0.0) {
+			throw new ApiException("deliveryLat and deliveryLng cannot be 0", HttpStatus.BAD_REQUEST);
+		}
+		if (req.getDeliveryLat() < -90 || req.getDeliveryLat() > 90) {
+			throw new ApiException("deliveryLat must be -90 to 90", HttpStatus.BAD_REQUEST);
+		}
+		if (req.getDeliveryLng() < -180 || req.getDeliveryLng() > 180) {
+			throw new ApiException("deliveryLng must be -180 to 180", HttpStatus.BAD_REQUEST);
+		}
+		if (req.getDeliveryAddress() == null || req.getDeliveryAddress().isBlank()) {
+			throw new ApiException("deliveryAddress is required", HttpStatus.BAD_REQUEST);
+		}
 
-        if (body.getStatus() == null || body.getStatus().isBlank()) {
-            throw new ApiException("Status is required", HttpStatus.BAD_REQUEST);
-        }
+		Optional<Restaurant> foundRestaurant = restaurants.findById(req.getRestaurantId());
+		if (foundRestaurant.isPresent() == false) {
+			throw new ApiException("Restaurant not found", HttpStatus.NOT_FOUND);
+		}
+		Restaurant restaurant = foundRestaurant.get();
 
-        OrderStatus next = null;
-        try {
-            next = OrderStatus.valueOf(body.getStatus().trim().toUpperCase());
-        } catch (IllegalArgumentException e) {
-            throw new ApiException("Invalid order status: " + body.getStatus(), HttpStatus.BAD_REQUEST);
-        }
+		Order order = new Order();
+		order.setCustomerId(customerId);
+		order.setRestaurantId(restaurant.getId());
+		order.setItemsJson(req.getItemsJson());
+		order.setTotalAmount(req.getTotalAmount());
+		order.setDeliveryLat(req.getDeliveryLat());
+		order.setDeliveryLng(req.getDeliveryLng());
+		order.setDeliveryAddress(req.getDeliveryAddress());
+		order.setIdempotencyKey(idempotencyKey);
+		order.setStatus(OrderStatus.PLACED);
+		order.setPaymentStatus("PENDING");
+		order.setCreatedAt(Instant.now());
 
-        String role = getLoggedInUserRole();
-        OrderStatus cur = o.getStatus();
+		Order savedOrder = orders.saveAndFlush(order);
+		return orderToMap(savedOrder);
+	}
 
-        if (next == OrderStatus.CANCELLED) {
-            checkCancelPermission(o, cur, role);
-        } else {
-            if (isValidTransition(cur, next) == false) {
-                throw new ApiException("Invalid status transition from " + cur + " to " + next, HttpStatus.CONFLICT);
-            }
-            if (next == OrderStatus.ACCEPTED || next == OrderStatus.READY) {
-                if (role.equals("RESTAURANT") == false) {
-                    throw new ApiException("Only restaurant can update status to " + next, HttpStatus.FORBIDDEN);
-                }
-            }
-            if (next == OrderStatus.PICKED_UP || next == OrderStatus.DELIVERED) {
-                if (role.equals("RIDER") == false) {
-                    throw new ApiException("Only rider can update status to " + next, HttpStatus.FORBIDDEN);
-                }
-            }
-            if (role.equals("RESTAURANT")) {
-                if (getLoggedInRestaurantId().equals(o.getRestaurantId()) == false) {
-                    throw new ApiException("Access denied: This order does not belong to your restaurant", HttpStatus.FORBIDDEN);
-                }
-            }
-            if (role.equals("RIDER")) {
-                if (o.getRiderId() == null) {
-                    throw new ApiException("Access denied: This order is not assigned to you", HttpStatus.FORBIDDEN);
-                }
-                if (getLoggedInRiderId().equals(o.getRiderId()) == false) {
-                    throw new ApiException("Access denied: This order is not assigned to you", HttpStatus.FORBIDDEN);
-                }
-            }
-            if (next == OrderStatus.ACCEPTED) {
-                if (o.getPaymentStatus() == null || o.getPaymentStatus().equalsIgnoreCase("succeeded") == false) {
-                    throw new ApiException("Order cannot be accepted before payment succeeds", HttpStatus.CONFLICT);
-                }
-            }
-        }
+	@Transactional
+	public Map<String, Object> updateOrderStatus(Long id, OrderStatusUpdateRequest body) {
 
-        o.setStatus(next);
+		Optional<Order> found = orders.findById(id);
+		if (found.isPresent() == false) {
+			throw new ApiException("Order not found", HttpStatus.NOT_FOUND);
+		}
+		Order order = found.get();
 
-        if (next == OrderStatus.ACCEPTED) {
-            o.setAcceptedAt(Instant.now());
-        }
-        if (next == OrderStatus.READY) {
-            o.setReadyAt(Instant.now());
-            orders.saveAndFlush(o);
-            dispatchToNearestRider(o);
-            return orderToMap(o);
-        }
-        if (next == OrderStatus.PICKED_UP) {
-            o.setPickedUpAt(Instant.now());
-        }
-        if (next == OrderStatus.DELIVERED) {
-            o.setDeliveredAt(Instant.now());
-        }
-        if (next == OrderStatus.CANCELLED) {
-            o.setCancelledAt(Instant.now());
-            Optional<RiderOffer> pending = offers.findByOrderIdAndStatus(o.getId(), "PENDING");
-            if (pending.isPresent()) {
-                RiderOffer off = pending.get();
-                off.setStatus("EXPIRED");
-                offers.save(off);
-            }
-        }
+		if (body.getStatus() == null || body.getStatus().isBlank()) {
+			throw new ApiException("Status is required", HttpStatus.BAD_REQUEST);
+		}
 
-        Order saved = orders.saveAndFlush(o);
-        return orderToMap(saved);
-    }
+		OrderStatus nextStatus = null;
+		try {
+			nextStatus = OrderStatus.valueOf(body.getStatus().trim().toUpperCase());
+		} catch (IllegalArgumentException e) {
+			throw new ApiException("Invalid order status: " + body.getStatus(), HttpStatus.BAD_REQUEST);
+		}
 
-    private void checkCancelPermission(Order o, OrderStatus cur, String role) {
+		String role = getLoggedInUserRole();
+		OrderStatus currentStatus = order.getStatus();
 
-        if (cur == OrderStatus.DELIVERED || cur == OrderStatus.CANCELLED) {
-            throw new ApiException("Order cannot be cancelled from " + cur, HttpStatus.CONFLICT);
-        }
+		if (nextStatus == OrderStatus.CANCELLED) {
+			checkCancelPermission(order, currentStatus, role);
+		} else {
+			if (isValidTransition(currentStatus, nextStatus) == false) {
+				throw new ApiException("Invalid status transition from " + currentStatus + " to " + nextStatus,
+						HttpStatus.CONFLICT);
+			}
+			if (nextStatus == OrderStatus.ACCEPTED || nextStatus == OrderStatus.READY) {
+				if (role.equals("RESTAURANT") == false) {
+					throw new ApiException("Only restaurant can update status to " + nextStatus, HttpStatus.FORBIDDEN);
+				}
+			}
+			if (nextStatus == OrderStatus.PICKED_UP || nextStatus == OrderStatus.DELIVERED) {
+				if (role.equals("RIDER") == false) {
+					throw new ApiException("Only rider can update status to " + nextStatus, HttpStatus.FORBIDDEN);
+				}
+			}
+			if (role.equals("RESTAURANT")) {
+				if (myProfileId().equals(order.getRestaurantId()) == false) {
+					throw new ApiException("Access denied: This order does not belong to your restaurant",
+							HttpStatus.FORBIDDEN);
+				}
+			}
+			if (role.equals("RIDER")) {
+				if (order.getRiderId() == null) {
+					throw new ApiException("Access denied: This order is not assigned to you", HttpStatus.FORBIDDEN);
+				}
+				if (myProfileId().equals(order.getRiderId()) == false) {
+					throw new ApiException("Access denied: This order is not assigned to you", HttpStatus.FORBIDDEN);
+				}
+			}
+			if (nextStatus == OrderStatus.ACCEPTED) {
+				if (order.getPaymentStatus() == null
+						|| order.getPaymentStatus().equalsIgnoreCase("succeeded") == false) {
+					throw new ApiException("Order cannot be accepted before payment succeeds", HttpStatus.CONFLICT);
+				}
+			}
+		}
 
-        if (role.equals("ADMIN")) {
-            return;
-        }
+		order.setStatus(nextStatus);
 
-        if (role.equals("CUSTOMER")) {
-            if (cur == OrderStatus.PICKED_UP) {
-                throw new ApiException("Customer cannot cancel after pickup", HttpStatus.FORBIDDEN);
-            }
-            if (getLoggedInCustomerId().equals(o.getCustomerId()) == false) {
-                throw new ApiException("Access denied: This order does not belong to you", HttpStatus.FORBIDDEN);
-            }
-            return;
-        }
+		if (nextStatus == OrderStatus.ACCEPTED) {
+			order.setAcceptedAt(Instant.now());
+		}
+		if (nextStatus == OrderStatus.READY) {
+			order.setReadyAt(Instant.now());
+			orders.saveAndFlush(order);
 
-        if (role.equals("RESTAURANT")) {
-            if (cur == OrderStatus.PICKED_UP) {
-                throw new ApiException("Restaurant cannot cancel after pickup", HttpStatus.FORBIDDEN);
-            }
-            if (getLoggedInRestaurantId().equals(o.getRestaurantId()) == false) {
-                throw new ApiException("Access denied: This order does not belong to your restaurant", HttpStatus.FORBIDDEN);
-            }
-            return;
-        }
+			// Send offer to the nearest online rider
+			riderService.dispatchToNextRider(order.getId());
+			return orderToMap(order);
+		}
+		if (nextStatus == OrderStatus.PICKED_UP) {
+			order.setPickedUpAt(Instant.now());
+		}
+		if (nextStatus == OrderStatus.DELIVERED) {
+			order.setDeliveredAt(Instant.now());
+		}
+		if (nextStatus == OrderStatus.CANCELLED) {
+			order.setCancelledAt(Instant.now());
 
-        if (role.equals("RIDER")) {
-            if (cur != OrderStatus.PICKED_UP) {
-                throw new ApiException("Rider can cancel only after pickup", HttpStatus.FORBIDDEN);
-            }
-            if (o.getRiderId() == null || getLoggedInRiderId().equals(o.getRiderId()) == false) {
-                throw new ApiException("Access denied: This order is not assigned to you", HttpStatus.FORBIDDEN);
-            }
-            return;
-        }
+			// Close the pending offer so no rider accepts a cancelled order
+			Optional<RiderOffer> pending = offers.findByOrderIdAndStatus(order.getId(), "PENDING");
+			if (pending.isPresent()) {
+				RiderOffer offer = pending.get();
+				offer.setStatus("EXPIRED");
+				offers.save(offer);
+			}
+		}
 
-        throw new ApiException("Only customer, restaurant, rider or admin can cancel", HttpStatus.FORBIDDEN);
-    }
+		Order savedOrder = orders.saveAndFlush(order);
+		return orderToMap(savedOrder);
+	}
 
-    public Map<String, Object> getOrderById(Long id) {
-        Optional<Order> found = orders.findById(id);
-        if (found.isPresent() == false) {
-            throw new ApiException("Order not found", HttpStatus.NOT_FOUND);
-        }
-        Order o = found.get();
-        checkOrderAccess(o);
-        return orderToMap(o);
-    }
+	private void checkCancelPermission(Order order, OrderStatus currentStatus, String role) {
 
-    public Map<String, Object> getOrderSummary(Long id) {
-        Optional<Order> found = orders.findById(id);
-        if (found.isPresent() == false) {
-            throw new ApiException("Order not found", HttpStatus.NOT_FOUND);
-        }
-        Order o = found.get();
-        checkOrderAccess(o);
-        Map<String, Object> m = orderToMap(o);
-        if (o.getCreatedAt() != null && o.getDeliveredAt() != null) {
-            long minutes = Duration.between(o.getCreatedAt(), o.getDeliveredAt()).toMinutes();
-            m.put("totalTimeMinutes", minutes);
-        }
-        return m;
-    }
+		if (currentStatus == OrderStatus.DELIVERED || currentStatus == OrderStatus.CANCELLED) {
+			throw new ApiException("Order cannot be cancelled from " + currentStatus, HttpStatus.CONFLICT);
+		}
 
-    private void checkOrderAccess(Order o) {
-        String role = getLoggedInUserRole();
-        boolean allowed = false;
+		if (role.equals("ADMIN")) {
+			return;
+		}
 
-        if (role.equals("ADMIN")) {
-            allowed = true;
-        }
-        if (role.equals("CUSTOMER")) {
-            if (getLoggedInCustomerId().equals(o.getCustomerId())) {
-                allowed = true;
-            }
-        }
-        if (role.equals("RESTAURANT")) {
-            if (getLoggedInRestaurantId().equals(o.getRestaurantId())) {
-                allowed = true;
-            }
-        }
-        if (role.equals("RIDER")) {
-            if (o.getRiderId() != null && getLoggedInRiderId().equals(o.getRiderId())) {
-                allowed = true;
-            }
-        }
+		if (role.equals("CUSTOMER")) {
+			if (currentStatus == OrderStatus.PICKED_UP) {
+				throw new ApiException("Customer cannot cancel after pickup", HttpStatus.FORBIDDEN);
+			}
+			if (myProfileId().equals(order.getCustomerId()) == false) {
+				throw new ApiException("Access denied: This order does not belong to you", HttpStatus.FORBIDDEN);
+			}
+			return;
+		}
 
-        if (allowed == false) {
-            throw new ApiException("Access denied: This order does not belong to you", HttpStatus.FORBIDDEN);
-        }
-    }
+		if (role.equals("RESTAURANT")) {
+			if (currentStatus == OrderStatus.PICKED_UP) {
+				throw new ApiException("Restaurant cannot cancel after pickup", HttpStatus.FORBIDDEN);
+			}
+			if (myProfileId().equals(order.getRestaurantId()) == false) {
+				throw new ApiException("Access denied: This order does not belong to your restaurant",
+						HttpStatus.FORBIDDEN);
+			}
+			return;
+		}
 
-    private void dispatchToNearestRider(Order o) {
+		if (role.equals("RIDER")) {
+			if (currentStatus != OrderStatus.PICKED_UP) {
+				throw new ApiException("Rider can cancel only after pickup", HttpStatus.FORBIDDEN);
+			}
+			if (order.getRiderId() == null || myProfileId().equals(order.getRiderId()) == false) {
+				throw new ApiException("Access denied: This order is not assigned to you", HttpStatus.FORBIDDEN);
+			}
+			return;
+		}
 
-        Optional<RiderOffer> pending = offers.findByOrderIdAndStatus(o.getId(), "PENDING");
-        if (pending.isPresent()) {
-            return;
-        }
+		throw new ApiException("Only customer, restaurant, rider or admin can cancel", HttpStatus.FORBIDDEN);
+	}
 
-        Optional<Restaurant> found = restaurants.findById(o.getRestaurantId());
-        if (found.isPresent() == false) {
-            return;
-        }
-        Restaurant restaurant = found.get();
-        if (restaurant.getLat() == null || restaurant.getLng() == null) {
-            return;
-        }
+	public Map<String, Object> getOrderById(Long id) {
+		Optional<Order> found = orders.findById(id);
+		if (found.isPresent() == false) {
+			throw new ApiException("Order not found", HttpStatus.NOT_FOUND);
+		}
+		Order order = found.get();
+		checkOrderAccess(order);
+		return orderToMap(order);
+	}
 
-        Point loc = new Point(restaurant.getLng(), restaurant.getLat());
-        Circle area = new Circle(loc, new Distance(10, Metrics.KILOMETERS));
-        RedisGeoCommands.GeoRadiusCommandArgs args =
-                RedisGeoCommands.GeoRadiusCommandArgs.newGeoRadiusArgs().includeDistance().sortAscending();
-        GeoResults<RedisGeoCommands.GeoLocation<String>> nearby =
-                redisTemplate.opsForGeo().radius(RIDER_GEO_KEY, area, args);
+	public Map<String, Object> getOrderSummary(Long id) {
+		Optional<Order> found = orders.findById(id);
+		if (found.isPresent() == false) {
+			throw new ApiException("Order not found", HttpStatus.NOT_FOUND);
+		}
+		Order order = found.get();
+		checkOrderAccess(order);
 
-        if (nearby == null || nearby.getContent().isEmpty()) {
-            return;
-        }
+		Map<String, Object> response = orderToMap(order);
+		if (order.getCreatedAt() != null && order.getDeliveredAt() != null) {
+			long minutes = Duration.between(order.getCreatedAt(), order.getDeliveredAt()).toMinutes();
+			response.put("totalTimeMinutes", minutes);
+		}
+		return response;
+	}
 
-        List<OrderStatus> activeStatuses = new ArrayList<OrderStatus>();
-        activeStatuses.add(OrderStatus.READY);
-        activeStatuses.add(OrderStatus.PICKED_UP);
+	private void checkOrderAccess(Order order) {
+		String role = getLoggedInUserRole();
+		boolean allowed = false;
 
-        for (GeoResult<RedisGeoCommands.GeoLocation<String>> r : nearby) {
+		if (role.equals("ADMIN")) {
+			allowed = true;
+		}
+		if (role.equals("CUSTOMER")) {
+			if (myProfileId().equals(order.getCustomerId())) {
+				allowed = true;
+			}
+		}
+		if (role.equals("RESTAURANT")) {
+			if (myProfileId().equals(order.getRestaurantId())) {
+				allowed = true;
+			}
+		}
+		if (role.equals("RIDER")) {
+			if (order.getRiderId() != null && myProfileId().equals(order.getRiderId())) {
+				allowed = true;
+			}
+		}
 
-            Long riderId = Long.parseLong(r.getContent().getName());
+		if (allowed == false) {
+			throw new ApiException("Access denied: This order does not belong to you", HttpStatus.FORBIDDEN);
+		}
+	}
 
-            String last = redisTemplate.opsForValue().get(RIDER_LAST_SEEN_PREFIX + riderId);
-            if (last == null) {
-                continue;
-            }
-            long seconds = Duration.between(Instant.parse(last), Instant.now()).getSeconds();
-            if (seconds > 60) {
-                continue;
-            }
+	// Profile id comes from the token, database is used only for old tokens
+	private Long myProfileId() {
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth == null || auth.isAuthenticated() == false || "anonymousUser".equals(auth.getPrincipal())) {
+			throw new ApiException("Unauthorized: Please login first", HttpStatus.UNAUTHORIZED);
+		}
 
-            long pendingCount = offers.countByRiderIdAndStatus(riderId, "PENDING");
-            long activeCount = orders.countByRiderIdAndStatusIn(riderId, activeStatuses);
-            long active = pendingCount + activeCount;
+		if (auth.getDetails() != null) {
+			Long profileId = (Long) auth.getDetails();
+			return profileId;
+		}
 
-            int capacity = 2;
-            Optional<RiderProfile> profile = riderRepo.findById(riderId);
-            if (profile.isPresent()) {
-                capacity = profile.get().getCapacity();
-            }
+		// Old token without profile id, find it from database
+		User user = getLoggedInUser();
+		String role = getLoggedInUserRole();
 
-            if (active >= capacity) {
-                continue;
-            }
+		if (role.equals("CUSTOMER")) {
+			Optional<CustomerProfile> found = customerRepo.findByUserId(user.getId());
+			if (found.isPresent()) {
+				return found.get().getId();
+			}
+		} else if (role.equals("RESTAURANT")) {
+			Optional<Restaurant> found = restaurants.findByUserId(user.getId());
+			if (found.isPresent()) {
+				return found.get().getId();
+			}
+		} else if (role.equals("RIDER")) {
+			Optional<RiderProfile> found = riderRepo.findByUserId(user.getId());
+			if (found.isPresent()) {
+				return found.get().getId();
+			}
+		}
 
-            RiderOffer offer = new RiderOffer();
-            offer.setOrderId(o.getId());
-            offer.setRiderId(riderId);
-            offer.setStatus("PENDING");
-            offer.setCreatedAt(Instant.now());
-            offer.setExpiresAt(Instant.now().plusSeconds(30));
-            offers.save(offer);
-            break;
-        }
-    }
+		throw new ApiException("Profile not found", HttpStatus.NOT_FOUND);
+	}
 
-    private User getLoggedInUser() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || auth.isAuthenticated() == false) {
-            throw new ApiException("Unauthorized: Please login first", HttpStatus.UNAUTHORIZED);
-        }
-        if (auth.getPrincipal().equals("anonymousUser")) {
-            throw new ApiException("Unauthorized: Please login first", HttpStatus.UNAUTHORIZED);
-        }
-        Optional<User> found = userRepo.findByEmail(auth.getName());
-        if (found.isPresent() == false) {
-            throw new ApiException("User not found from token", HttpStatus.UNAUTHORIZED);
-        }
-        return found.get();
-    }
+	private User getLoggedInUser() {
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth == null || auth.isAuthenticated() == false || "anonymousUser".equals(auth.getPrincipal())) {
+			throw new ApiException("Unauthorized: Please login first", HttpStatus.UNAUTHORIZED);
+		}
 
-    private Long getLoggedInCustomerId() {
-        User u = getLoggedInUser();
-        Optional<CustomerProfile> found = customerRepo.findByUserId(u.getId());
-        if (found.isPresent()) {
-            return found.get().getId();
-        }
-        return u.getId();
-    }
+		Optional<User> found = userRepo.findByEmail(auth.getName());
+		if (found.isPresent() == false) {
+			throw new ApiException("User not found from token", HttpStatus.UNAUTHORIZED);
+		}
+		return found.get();
+	}
 
-    private Long getLoggedInRestaurantId() {
-        User u = getLoggedInUser();
-        Optional<Restaurant> found = restaurants.findByUserId(u.getId());
-        if (found.isPresent()) {
-            return found.get().getId();
-        }
-        return u.getId();
-    }
+	private String getLoggedInUserRole() {
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth == null || auth.isAuthenticated() == false || "anonymousUser".equals(auth.getPrincipal())) {
+			throw new ApiException("Unauthorized: Please login first", HttpStatus.UNAUTHORIZED);
+		}
 
-    private Long getLoggedInRiderId() {
-        User u = getLoggedInUser();
-        Optional<RiderProfile> found = riderRepo.findByUserId(u.getId());
-        if (found.isPresent()) {
-            return found.get().getId();
-        }
-        return u.getId();
-    }
+		for (GrantedAuthority authority : auth.getAuthorities()) {
+			String role = authority.getAuthority().replace("ROLE_", "");
+			return role;
+		}
+		return "";
+	}
 
-    private String getLoggedInUserRole() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null) {
-            return "";
-        }
-        for (GrantedAuthority a : auth.getAuthorities()) {
-            String name = a.getAuthority();
-            name = name.replace("ROLE_", "");
-            return name;
-        }
-        return "";
-    }
+	private boolean isValidTransition(OrderStatus currentStatus, OrderStatus nextStatus) {
+		if (currentStatus == OrderStatus.PLACED && nextStatus == OrderStatus.ACCEPTED) {
+			return true;
+		}
+		if (currentStatus == OrderStatus.ACCEPTED && nextStatus == OrderStatus.READY) {
+			return true;
+		}
+		if (currentStatus == OrderStatus.READY && nextStatus == OrderStatus.PICKED_UP) {
+			return true;
+		}
+		if (currentStatus == OrderStatus.PICKED_UP && nextStatus == OrderStatus.DELIVERED) {
+			return true;
+		}
+		return false;
+	}
 
-    private boolean isValidTransition(OrderStatus cur, OrderStatus next) {
-        if (cur == OrderStatus.PLACED && next == OrderStatus.ACCEPTED) {
-            return true;
-        }
-        if (cur == OrderStatus.ACCEPTED && next == OrderStatus.READY) {
-            return true;
-        }
-        if (cur == OrderStatus.READY && next == OrderStatus.PICKED_UP) {
-            return true;
-        }
-        if (cur == OrderStatus.PICKED_UP && next == OrderStatus.DELIVERED) {
-            return true;
-        }
-        return false;
-    }
-
-    public static Map<String, Object> orderToMap(Order o) {
-        Map<String, Object> m = new HashMap<String, Object>();
-        m.put("id", o.getId());
-        m.put("order_id", o.getId());
-        m.put("status", o.getStatus().name());
-        m.put("total", o.getTotalAmount());
-        m.put("totalAmount", o.getTotalAmount());
-        m.put("customerId", o.getCustomerId());
-        m.put("restaurantId", o.getRestaurantId());
-        m.put("riderId", o.getRiderId());
-        m.put("itemsJson", o.getItemsJson());
-        m.put("paymentStatus", o.getPaymentStatus());
-        m.put("deliveryLat", o.getDeliveryLat());
-        m.put("deliveryLng", o.getDeliveryLng());
-        m.put("deliveryAddress", o.getDeliveryAddress());
-        m.put("createdAt", o.getCreatedAt());
-        m.put("acceptedAt", o.getAcceptedAt());
-        m.put("readyAt", o.getReadyAt());
-        m.put("pickedUpAt", o.getPickedUpAt());
-        m.put("deliveredAt", o.getDeliveredAt());
-        m.put("cancelledAt", o.getCancelledAt());
-        return m;
-    }
+	public static Map<String, Object> orderToMap(Order order) {
+		Map<String, Object> response = new HashMap<String, Object>();
+		response.put("id", order.getId());
+		response.put("order_id", order.getId());
+		response.put("status", order.getStatus().name());
+		response.put("total", order.getTotalAmount());
+		response.put("totalAmount", order.getTotalAmount());
+		response.put("customerId", order.getCustomerId());
+		response.put("restaurantId", order.getRestaurantId());
+		response.put("riderId", order.getRiderId());
+		response.put("itemsJson", order.getItemsJson());
+		response.put("paymentStatus", order.getPaymentStatus());
+		response.put("deliveryLat", order.getDeliveryLat());
+		response.put("deliveryLng", order.getDeliveryLng());
+		response.put("deliveryAddress", order.getDeliveryAddress());
+		response.put("createdAt", order.getCreatedAt());
+		response.put("acceptedAt", order.getAcceptedAt());
+		response.put("readyAt", order.getReadyAt());
+		response.put("pickedUpAt", order.getPickedUpAt());
+		response.put("deliveredAt", order.getDeliveredAt());
+		response.put("cancelledAt", order.getCancelledAt());
+		return response;
+	}
 }

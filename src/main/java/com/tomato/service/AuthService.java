@@ -2,6 +2,7 @@ package com.tomato.service;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -28,21 +29,28 @@ public class AuthService {
 
 	@Autowired
 	private UserRepository userRepo;
+
 	@Autowired
 	private JwtUtil jwtUtil;
+
 	@Autowired
 	private PasswordEncoder encoder;
+
 	@Autowired
 	private RiderProfileRepository riderRepo;
+
 	@Autowired
 	private RestaurantRepository restaurantRepo;
+
 	@Autowired
 	private CustomerProfileRepository customerRepo;
 
 	@Transactional
 	public Map<String, Object> register(RegisterRequest req) {
-		if (req.getEmail() != null)
+
+		if (req.getEmail() != null) {
 			req.setEmail(req.getEmail().trim().toLowerCase());
+		}
 
 		if (req.getEmail() == null || req.getEmail().isBlank() || req.getPassword() == null || req.getRole() == null) {
 			throw new ApiException("Email, password, and role are required", HttpStatus.BAD_REQUEST);
@@ -53,59 +61,75 @@ public class AuthService {
 		if (req.getRole() == Role.ADMIN) {
 			throw new ApiException("ADMIN cannot be registered publicly", HttpStatus.FORBIDDEN);
 		}
-		if (userRepo.findByEmail(req.getEmail()).isPresent()) {
+
+		Optional<User> existingUser = userRepo.findByEmail(req.getEmail());
+		if (existingUser.isPresent()) {
 			throw new ApiException("User already exists with this email", HttpStatus.CONFLICT);
 		}
 
 		validateFieldsByRole(req);
 
-		User u = new User();
-		u.setEmail(req.getEmail());
-		u.setPassword(encoder.encode(req.getPassword()));
-		u.setRole(req.getRole());
-		User savedUser = userRepo.save(u);
+		// Save the user first
+		User user = new User();
+		user.setEmail(req.getEmail());
+		user.setPassword(encoder.encode(req.getPassword()));
+		user.setRole(req.getRole());
+		User savedUser = userRepo.save(user);
 
-		Map<String, Object> res = new HashMap<>();
-		res.put("id", savedUser.getId());
-		res.put("email", savedUser.getEmail());
-		res.put("role", savedUser.getRole().name());
+		Map<String, Object> response = new HashMap<String, Object>();
+		response.put("id", savedUser.getId());
+		response.put("email", savedUser.getEmail());
+		response.put("role", savedUser.getRole().name());
+
+		// This will hold the id of the profile created below
+		Long profileId = null;
 
 		if (req.getRole() == Role.RIDER) {
-			RiderProfile rp = new RiderProfile();
-			rp.setUserId(savedUser.getId());
-			rp.setLat(null);
-			rp.setLng(null);
-			rp.setLastPing(null);
-			riderRepo.save(rp);
+			RiderProfile riderProfile = new RiderProfile();
+			riderProfile.setUserId(savedUser.getId());
+			riderProfile.setLat(null);
+			riderProfile.setLng(null);
+			riderProfile.setLastPing(null);
+			riderRepo.save(riderProfile);
 
-			res.put("capacity", rp.getCapacity());
-			res.put("riderProfileId", rp.getId());
+			profileId = riderProfile.getId();
+			response.put("capacity", riderProfile.getCapacity());
+			response.put("riderProfileId", riderProfile.getId());
 
 		} else if (req.getRole() == Role.RESTAURANT) {
-			Restaurant rest = new Restaurant();
-			rest.setUserId(savedUser.getId());
-			rest.setName(req.getName() != null ? req.getName() : "Restaurant-" + savedUser.getId());
-			rest.setAddress(req.getAddress());
-			rest.setLat(req.getLat());
-			rest.setLng(req.getLng());
-			restaurantRepo.save(rest);
+			Restaurant restaurant = new Restaurant();
+			restaurant.setUserId(savedUser.getId());
+			if (req.getName() != null) {
+				restaurant.setName(req.getName());
+			} else {
+				restaurant.setName("Restaurant-" + savedUser.getId());
+			}
+			restaurant.setAddress(req.getAddress());
+			restaurant.setLat(req.getLat());
+			restaurant.setLng(req.getLng());
+			restaurantRepo.save(restaurant);
 
-			res.put("restaurantId", rest.getId());
+			profileId = restaurant.getId();
+			response.put("restaurantId", restaurant.getId());
 
 		} else if (req.getRole() == Role.CUSTOMER) {
-			CustomerProfile cp = new CustomerProfile();
-			cp.setUserId(savedUser.getId());
-			cp.setName(req.getName());
-			cp.setAddress(req.getAddress());
-			cp.setLat(req.getLat());
-			cp.setLng(req.getLng());
-			customerRepo.save(cp);
+			CustomerProfile customerProfile = new CustomerProfile();
+			customerProfile.setUserId(savedUser.getId());
+			customerProfile.setName(req.getName());
+			customerProfile.setAddress(req.getAddress());
+			customerProfile.setLat(req.getLat());
+			customerProfile.setLng(req.getLng());
+			customerRepo.save(customerProfile);
 
-			res.put("customerProfileId", cp.getId());
+			profileId = customerProfile.getId();
+			response.put("customerProfileId", customerProfile.getId());
 		}
 
-		res.put("token", jwtUtil.generate(savedUser.getEmail(), savedUser.getRole().name()));
-		return res;
+		// Put the profile id inside the token
+		String token = jwtUtil.generate(savedUser.getEmail(), savedUser.getRole().name(), profileId);
+		response.put("token", token);
+
+		return response;
 	}
 
 	private void validateFieldsByRole(RegisterRequest req) {
@@ -135,21 +159,54 @@ public class AuthService {
 	}
 
 	public Map<String, Object> login(LoginRequest req) {
-		if (req.getEmail() != null)
+
+		if (req.getEmail() != null) {
 			req.setEmail(req.getEmail().trim().toLowerCase());
+		}
 
 		if (req.getEmail() == null || req.getPassword() == null) {
 			throw new ApiException("Email and password are required", HttpStatus.BAD_REQUEST);
 		}
 
-		User db = userRepo.findByEmail(req.getEmail())
-				.orElseThrow(() -> new ApiException("Invalid credentials", HttpStatus.UNAUTHORIZED));
+		Optional<User> foundUser = userRepo.findByEmail(req.getEmail());
+		if (foundUser.isPresent() == false) {
+			throw new ApiException("Invalid credentials", HttpStatus.UNAUTHORIZED);
+		}
+		User dbUser = foundUser.get();
 
-		if (!encoder.matches(req.getPassword(), db.getPassword())) {
+		boolean passwordMatches = encoder.matches(req.getPassword(), dbUser.getPassword());
+		if (passwordMatches == false) {
 			throw new ApiException("Invalid credentials", HttpStatus.UNAUTHORIZED);
 		}
 
-		return Map.of("id", db.getId(), "token", jwtUtil.generate(db.getEmail(), db.getRole().name()), "role",
-				db.getRole().name(), "email", db.getEmail());
+		// Find the profile id of this user based on his role
+		Long profileId = null;
+
+		if (dbUser.getRole() == Role.RIDER) {
+			Optional<RiderProfile> foundProfile = riderRepo.findByUserId(dbUser.getId());
+			if (foundProfile.isPresent()) {
+				profileId = foundProfile.get().getId();
+			}
+		} else if (dbUser.getRole() == Role.RESTAURANT) {
+			Optional<Restaurant> foundProfile = restaurantRepo.findByUserId(dbUser.getId());
+			if (foundProfile.isPresent()) {
+				profileId = foundProfile.get().getId();
+			}
+		} else if (dbUser.getRole() == Role.CUSTOMER) {
+			Optional<CustomerProfile> foundProfile = customerRepo.findByUserId(dbUser.getId());
+			if (foundProfile.isPresent()) {
+				profileId = foundProfile.get().getId();
+			}
+		}
+
+		// Put the profile id inside the token
+		String token = jwtUtil.generate(dbUser.getEmail(), dbUser.getRole().name(), profileId);
+
+		Map<String, Object> response = new HashMap<String, Object>();
+		response.put("id", dbUser.getId());
+		response.put("token", token);
+		response.put("role", dbUser.getRole().name());
+		response.put("email", dbUser.getEmail());
+		return response;
 	}
 }

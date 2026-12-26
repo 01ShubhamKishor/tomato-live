@@ -23,6 +23,12 @@ public class JwtUtil {
 		return Jwts.builder().subject(email).claim("role", role).setIssuedAt(new Date())
 				.setExpiration(new Date(System.currentTimeMillis() + expirationMs)).signWith(key()).compact();
 	}
+	
+	public String generate(String email, String role, Long profileId) {
+		return Jwts.builder().subject(email).claim("role", role).claim("profileId", profileId)
+				.setIssuedAt(new Date())
+				.setExpiration(new Date(System.currentTimeMillis() + expirationMs)).signWith(key()).compact();
+	}
 
 	public Claims parse(String t) {
 		return Jwts.parser().verifyWith(key()).build().parseSignedClaims(t).getPayload();

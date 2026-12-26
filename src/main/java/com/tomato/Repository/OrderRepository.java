@@ -33,4 +33,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("UPDATE Order o SET o.riderId = :riderId WHERE o.id = :orderId AND o.riderId IS NULL AND o.status = com.tomato.model.OrderStatus.READY")
     int assignRiderIfFree(@Param("orderId") Long orderId, @Param("riderId") Long riderId);
     
+    // Orders waiting for a rider, used by the retry scheduler
+    List<Order> findByStatusAndRiderIdIsNull(OrderStatus status);
+    
 }

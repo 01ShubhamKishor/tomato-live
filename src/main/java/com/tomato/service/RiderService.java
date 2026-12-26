@@ -3,18 +3,23 @@ package com.tomato.service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.geo.Circle;
 import org.springframework.data.geo.Distance;
+import org.springframework.data.geo.GeoResult;
+import org.springframework.data.geo.GeoResults;
 import org.springframework.data.geo.Metrics;
 import org.springframework.data.geo.Point;
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
@@ -44,29 +49,31 @@ public class RiderService {
 
 	@Autowired
 	private StringRedisTemplate redisTemplate;
+
 	@Autowired
 	private RiderProfileRepository riderProfileRepo;
+
 	@Autowired
 	private CustomerProfileRepository customerRepo;
+
 	@Autowired
 	private RestaurantRepository restaurantRepo;
+
 	@Autowired
 	private OrderRepository orderRepo;
+
 	@Autowired
 	private UserRepository userRepo;
+
 	@Autowired
 	private RiderOfferRepository offerRepo;
 
-	// 1. High-Frequency Ping -> Redis GEOADD
+	// Save rider location in Redis, no database write on every ping
 	public Map<String, Object> updateLocation(Long riderId, LocationRequest req) {
 		String role = getLoggedInUserRole();
 
-		if (!role.equals("RIDER") && !role.equals("ADMIN")) {
+		if (role.equals("RIDER") == false && role.equals("ADMIN") == false) {
 			throw new ApiException("Access denied: Only RIDER can update location", HttpStatus.FORBIDDEN);
-		}
-
-		if (role.equals("RIDER")) {
-			validateRiderOwnership(riderId);
 		}
 
 		if (req.getLat() == null || req.getLng() == null) {
@@ -80,31 +87,40 @@ public class RiderService {
 					HttpStatus.BAD_REQUEST);
 		}
 
-		// Canonical riderId resolve karein taaki Order aur Redis me hamesha same ID
-		// rahe
-		Long canonicalRiderId = resolveCanonicalRiderId(riderId);
+		// For a rider, take his id from the token, do not trust the id in the URL
+		Long finalRiderId = riderId;
+		if (role.equals("RIDER")) {
+			finalRiderId = myProfileId();
+			if (riderId.equals(finalRiderId) == false) {
+				throw new ApiException("Access denied: You can only update your own location", HttpStatus.FORBIDDEN);
+			}
+		}
 
 		Instant now = Instant.now();
-		String member = String.valueOf(canonicalRiderId);
+		String member = String.valueOf(finalRiderId);
 
-		// Redis GEOADD: Longitude (x) pehle, Latitude (y) baad mein
-		redisTemplate.opsForGeo().add(RIDER_GEO_KEY, new Point(req.getLng(), req.getLat()), member);
+		// Redis GEOADD takes longitude first, latitude second
+		Point point = new Point(req.getLng(), req.getLat());
+		redisTemplate.opsForGeo().add(RIDER_GEO_KEY, point, member);
 
-		// Last seen timestamp store karein (60 sec rule ke liye)
-		redisTemplate.opsForValue().set(RIDER_LAST_SEEN_PREFIX + canonicalRiderId, now.toString());
+		// Save last seen time for the 60 second offline rule
+		redisTemplate.opsForValue().set(RIDER_LAST_SEEN_PREFIX + finalRiderId, now.toString());
 
-		return Map.of("riderId", canonicalRiderId, "lat", req.getLat(), "lng", req.getLng(), "status", "ONLINE",
-				"updatedAt", now.toString());
+		Map<String, Object> response = new HashMap<String, Object>();
+		response.put("id", finalRiderId);
+		response.put("riderId", finalRiderId);
+		response.put("lat", req.getLat());
+		response.put("lng", req.getLng());
+		response.put("status", "ONLINE");
+		response.put("updatedAt", now.toString());
+		return response;
 	}
 
-	// 2. Get Location -> Privacy Check + Redis GEOPOS
+	// Read rider location from Redis after checking who is asking
 	public Map<String, Object> getLocation(Long riderId) {
-		Long canonicalRiderId = resolveCanonicalRiderId(riderId);
+		validateLocationAccess(riderId);
 
-		// Privacy check: sirf authorized user hi dekh sake
-		validateLocationAccess(canonicalRiderId);
-
-		String member = String.valueOf(canonicalRiderId);
+		String member = String.valueOf(riderId);
 		List<Point> positions = redisTemplate.opsForGeo().position(RIDER_GEO_KEY, member);
 
 		if (positions == null || positions.isEmpty() || positions.get(0) == null) {
@@ -112,28 +128,34 @@ public class RiderService {
 		}
 
 		Point point = positions.get(0);
-		String lastSeenStr = redisTemplate.opsForValue().get(RIDER_LAST_SEEN_PREFIX + canonicalRiderId);
+		String lastSeenText = redisTemplate.opsForValue().get(RIDER_LAST_SEEN_PREFIX + riderId);
 
 		long secondsAgo = 999;
-		if (lastSeenStr != null) {
-			secondsAgo = Duration.between(Instant.parse(lastSeenStr), Instant.now()).getSeconds();
+		String updatedAt = "N/A";
+		if (lastSeenText != null) {
+			Instant lastSeen = Instant.parse(lastSeenText);
+			secondsAgo = Duration.between(lastSeen, Instant.now()).getSeconds();
+			updatedAt = lastSeenText;
 		}
 
-		String status = secondsAgo > 60 ? "OFFLINE" : "ONLINE";
+		String status = "ONLINE";
+		if (secondsAgo > 60) {
+			status = "OFFLINE";
+		}
 
-		return Map.of("riderId", canonicalRiderId, "lat", point.getY(), "lng", point.getX(), "status", status,
-				"lastSeenSecondsAgo", secondsAgo, "updatedAt", lastSeenStr != null ? lastSeenStr : "N/A");
+		Map<String, Object> response = new HashMap<String, Object>();
+		response.put("id", riderId);
+		response.put("riderId", riderId);
+		response.put("lat", point.getY());
+		response.put("lng", point.getX());
+		response.put("status", status);
+		response.put("lastSeenSecondsAgo", secondsAgo);
+		response.put("updatedAt", updatedAt);
+		return response;
 	}
 
-	// Ensure ki userId ya riderProfileId dono me se kuch bhi pass ho, hamesha
-	// RiderProfile.id hi use ho
-	private Long resolveCanonicalRiderId(Long inputId) {
-		return riderProfileRepo.findById(inputId).map(RiderProfile::getId)
-				.orElseGet(() -> riderProfileRepo.findByUserId(inputId).map(RiderProfile::getId).orElse(inputId));
-	}
-
+	// Only admin, the rider himself, or the customer and restaurant of his active order can see location
 	private void validateLocationAccess(Long targetRiderId) {
-		User currentUser = getLoggedInUser();
 		String role = getLoggedInUserRole();
 
 		if (role.equals("ADMIN")) {
@@ -141,20 +163,23 @@ public class RiderService {
 		}
 
 		if (role.equals("RIDER")) {
-			validateRiderOwnership(targetRiderId);
+			Long myId = myProfileId();
+			if (targetRiderId.equals(myId) == false) {
+				throw new ApiException("Access denied: You can only access your own rider location",
+						HttpStatus.FORBIDDEN);
+			}
 			return;
 		}
 
-		List<OrderStatus> activeStatuses = List.of(OrderStatus.READY, OrderStatus.PICKED_UP);
+		List<OrderStatus> activeStatuses = new ArrayList<OrderStatus>();
+		activeStatuses.add(OrderStatus.READY);
+		activeStatuses.add(OrderStatus.PICKED_UP);
 
 		if (role.equals("CUSTOMER")) {
-			Long customerId = customerRepo.findByUserId(currentUser.getId()).map(CustomerProfile::getId)
-					.orElse(currentUser.getId());
-
+			Long customerId = myProfileId();
 			boolean hasActiveOrder = orderRepo.existsByCustomerIdAndRiderIdAndStatusIn(customerId, targetRiderId,
 					activeStatuses);
-
-			if (!hasActiveOrder) {
+			if (hasActiveOrder == false) {
 				throw new ApiException(
 						"Access denied: You can only track a rider assigned to your active order (READY or PICKED_UP)",
 						HttpStatus.FORBIDDEN);
@@ -163,13 +188,10 @@ public class RiderService {
 		}
 
 		if (role.equals("RESTAURANT")) {
-			Long restaurantId = restaurantRepo.findByUserId(currentUser.getId()).map(Restaurant::getId)
-					.orElse(currentUser.getId());
-
+			Long restaurantId = myProfileId();
 			boolean hasActiveOrder = orderRepo.existsByRestaurantIdAndRiderIdAndStatusIn(restaurantId, targetRiderId,
 					activeStatuses);
-
-			if (!hasActiveOrder) {
+			if (hasActiveOrder == false) {
 				throw new ApiException(
 						"Access denied: You can only track a rider assigned to your restaurant's active order",
 						HttpStatus.FORBIDDEN);
@@ -180,129 +202,281 @@ public class RiderService {
 		throw new ApiException("Access denied", HttpStatus.FORBIDDEN);
 	}
 
-	private User getLoggedInUser() {
+	// Profile id comes from the token, database is used only for old tokens
+	private Long myProfileId() {
 		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-		if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
+		if (auth == null || auth.isAuthenticated() == false || "anonymousUser".equals(auth.getPrincipal())) {
 			throw new ApiException("Unauthorized: Please login first", HttpStatus.UNAUTHORIZED);
 		}
-		return userRepo.findByEmail(auth.getName())
-				.orElseThrow(() -> new ApiException("User not found from token", HttpStatus.UNAUTHORIZED));
+
+		if (auth.getDetails() != null) {
+			Long profileId = (Long) auth.getDetails();
+			return profileId;
+		}
+
+		// Old token without profile id, find it from database
+		User user = getLoggedInUser();
+		String role = getLoggedInUserRole();
+
+		if (role.equals("RIDER")) {
+			Optional<RiderProfile> found = riderProfileRepo.findByUserId(user.getId());
+			if (found.isPresent()) {
+				return found.get().getId();
+			}
+		} else if (role.equals("RESTAURANT")) {
+			Optional<Restaurant> found = restaurantRepo.findByUserId(user.getId());
+			if (found.isPresent()) {
+				return found.get().getId();
+			}
+		} else if (role.equals("CUSTOMER")) {
+			Optional<CustomerProfile> found = customerRepo.findByUserId(user.getId());
+			if (found.isPresent()) {
+				return found.get().getId();
+			}
+		}
+
+		throw new ApiException("Profile not found", HttpStatus.NOT_FOUND);
+	}
+
+	private User getLoggedInUser() {
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth == null || auth.isAuthenticated() == false || "anonymousUser".equals(auth.getPrincipal())) {
+			throw new ApiException("Unauthorized: Please login first", HttpStatus.UNAUTHORIZED);
+		}
+
+		Optional<User> found = userRepo.findByEmail(auth.getName());
+		if (found.isPresent() == false) {
+			throw new ApiException("User not found from token", HttpStatus.UNAUTHORIZED);
+		}
+		return found.get();
 	}
 
 	private String getLoggedInUserRole() {
 		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-		if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
+		if (auth == null || auth.isAuthenticated() == false || "anonymousUser".equals(auth.getPrincipal())) {
 			throw new ApiException("Unauthorized: Please login first", HttpStatus.UNAUTHORIZED);
 		}
-		return auth.getAuthorities().stream().findFirst().map(a -> a.getAuthority().replace("ROLE_", "")).orElse("");
-	}
 
-	private void validateRiderOwnership(Long pathRiderId) {
-		User user = getLoggedInUser();
-		Long profileRiderId = riderProfileRepo.findByUserId(user.getId()).map(RiderProfile::getId).orElse(user.getId());
-
-		if (!pathRiderId.equals(profileRiderId) && !pathRiderId.equals(user.getId())) {
-			throw new ApiException("Access denied: You can only access your own rider location", HttpStatus.FORBIDDEN);
+		for (GrantedAuthority authority : auth.getAuthorities()) {
+			String role = authority.getAuthority().replace("ROLE_", "");
+			return role;
 		}
+		return "";
 	}
 
+	// List pending offers of this rider which are not expired
 	public Map<String, Object> getOffers(Long riderId) {
-		if (getLoggedInUserRole().equals("RIDER"))
-			validateRiderOwnership(riderId);
-		Long canonicalId = resolveCanonicalRiderId(riderId);
-		var list = offerRepo.findByRiderIdAndStatus(canonicalId, "PENDING").stream()
-				.filter(o -> Instant.now().isBefore(o.getExpiresAt())).toList();
-		List<Map<String, Object>> out = new ArrayList<>();
-		for (var o : list)
-			out.add(Map.of("offerId", o.getId(), "orderId", o.getOrderId(), "expiresAt", o.getExpiresAt().toString()));
-		return Map.of("offers", out);
+		String role = getLoggedInUserRole();
+
+		if (role.equals("RIDER")) {
+			Long myId = myProfileId();
+			if (riderId.equals(myId) == false) {
+				throw new ApiException("Access denied", HttpStatus.FORBIDDEN);
+			}
+		}
+
+		List<RiderOffer> allOffers = offerRepo.findByRiderIdAndStatus(riderId, "PENDING");
+		List<Map<String, Object>> offerList = new ArrayList<Map<String, Object>>();
+
+		for (RiderOffer offer : allOffers) {
+			if (Instant.now().isBefore(offer.getExpiresAt())) {
+				Map<String, Object> offerMap = new HashMap<String, Object>();
+				offerMap.put("id", offer.getId());
+				offerMap.put("offerId", offer.getId());
+				offerMap.put("offer_id", offer.getId());
+				offerMap.put("orderId", offer.getOrderId());
+				offerMap.put("order_id", offer.getOrderId());
+				offerMap.put("expiresAt", offer.getExpiresAt().toString());
+				offerMap.put("expires_at", offer.getExpiresAt().toString());
+				offerList.add(offerMap);
+			}
+		}
+
+		Map<String, Object> response = new HashMap<String, Object>();
+		response.put("offers", offerList);
+		return response;
 	}
 
-    @Transactional
-    public Map<String, Object> acceptOffer(Long offerId) {
-        RiderOffer offer = offerRepo.findById(offerId)
-                .orElseThrow(() -> new ApiException("Offer not found", HttpStatus.NOT_FOUND));
+	@Transactional
+	public Map<String, Object> acceptOffer(Long riderId, Long offerId) {
+		Long myRiderId = myProfileId();
 
-        Long myRiderId = resolveCanonicalRiderId(getLoggedInUser().getId());
-        if (!offer.getRiderId().equals(myRiderId)) {
-            throw new ApiException("Access denied: This offer is not for you", HttpStatus.FORBIDDEN);
-        }
-        if (!"PENDING".equals(offer.getStatus()) || Instant.now().isAfter(offer.getExpiresAt())) {
-            throw new ApiException("Offer expired", HttpStatus.CONFLICT);
-        }
+		if (riderId.equals(myRiderId) == false) {
+			throw new ApiException("Access denied", HttpStatus.FORBIDDEN);
+		}
 
-        // Lock rider row so parallel accepts cannot cross capacity
-        riderProfileRepo.findByIdForUpdate(myRiderId)
-                .orElseThrow(() -> new ApiException("Rider profile not found", HttpStatus.NOT_FOUND));
+		Optional<RiderOffer> foundOffer = offerRepo.findById(offerId);
+		if (foundOffer.isPresent() == false) {
+			throw new ApiException("Offer not found", HttpStatus.NOT_FOUND);
+		}
+		RiderOffer offer = foundOffer.get();
 
-        long active = orderRepo.findByRiderIdAndStatusIn(myRiderId,
-                List.of(OrderStatus.READY, OrderStatus.PICKED_UP)).size();
-        if (active >= 2) {
-            throw new ApiException("Capacity full: Maximum 2 active orders allowed", HttpStatus.CONFLICT);
-        }
+		if (offer.getRiderId().equals(myRiderId) == false) {
+			throw new ApiException("Access denied: This offer is not for you", HttpStatus.FORBIDDEN);
+		}
+		if (offer.getStatus().equals("PENDING") == false || Instant.now().isAfter(offer.getExpiresAt())) {
+			throw new ApiException("Offer expired", HttpStatus.CONFLICT);
+		}
 
-        // Atomic assign: only first parallel request will update 1 row
-        int updated = orderRepo.assignRiderIfFree(offer.getOrderId(), myRiderId);
-        if (updated == 0) {
-            throw new ApiException("Already assigned to another rider", HttpStatus.CONFLICT);
-        }
+		// Lock rider row so two parallel accepts cannot cross capacity
+		Optional<RiderProfile> foundRider = riderProfileRepo.findByIdForUpdate(myRiderId);
+		if (foundRider.isPresent() == false) {
+			throw new ApiException("Rider profile not found", HttpStatus.NOT_FOUND);
+		}
+		RiderProfile riderProfile = foundRider.get();
 
-        offer.setStatus("ACCEPTED");
-        offerRepo.save(offer);
+		int capacity = 2;
+		if (riderProfile.getCapacity() != null) {
+			capacity = riderProfile.getCapacity();
+		}
 
-        return Map.of("orderId", offer.getOrderId(), "riderId", myRiderId, "status", "READY");
-    }
+		List<OrderStatus> activeStatuses = new ArrayList<OrderStatus>();
+		activeStatuses.add(OrderStatus.READY);
+		activeStatuses.add(OrderStatus.PICKED_UP);
+
+		List<Order> activeOrders = orderRepo.findByRiderIdAndStatusIn(myRiderId, activeStatuses);
+		if (activeOrders.size() >= capacity) {
+			throw new ApiException("Capacity full", HttpStatus.CONFLICT);
+		}
+
+		// Atomic assign, only the first parallel request will update 1 row
+		int updated = orderRepo.assignRiderIfFree(offer.getOrderId(), myRiderId);
+		if (updated == 0) {
+			throw new ApiException("Already assigned to another rider", HttpStatus.CONFLICT);
+		}
+
+		offer.setStatus("ACCEPTED");
+		offerRepo.save(offer);
+
+		Map<String, Object> response = new HashMap<String, Object>();
+		response.put("orderId", offer.getOrderId());
+		response.put("order_id", offer.getOrderId());
+		response.put("riderId", myRiderId);
+		response.put("rider_id", myRiderId);
+		response.put("status", "READY");
+		return response;
+	}
 
 	@Transactional
 	public Map<String, Object> rejectOffer(Long offerId) {
-		RiderOffer offer = offerRepo.findById(offerId)
-				.orElseThrow(() -> new ApiException("Offer not found", HttpStatus.NOT_FOUND));
-		Long myRiderId = resolveCanonicalRiderId(getLoggedInUser().getId());
-		if (!offer.getRiderId().equals(myRiderId))
+		Long myRiderId = myProfileId();
+
+		Optional<RiderOffer> foundOffer = offerRepo.findById(offerId);
+		if (foundOffer.isPresent() == false) {
+			throw new ApiException("Offer not found", HttpStatus.NOT_FOUND);
+		}
+		RiderOffer offer = foundOffer.get();
+
+		if (offer.getRiderId().equals(myRiderId) == false) {
 			throw new ApiException("Access denied: This offer is not for you", HttpStatus.FORBIDDEN);
-		if (!"PENDING".equals(offer.getStatus()))
+		}
+		if (offer.getStatus().equals("PENDING") == false) {
 			throw new ApiException("Offer is not pending", HttpStatus.CONFLICT);
+		}
 
 		offer.setStatus("REJECTED");
 		offerRepo.saveAndFlush(offer);
+
+		// Send the order to the next nearest rider
 		dispatchToNextRider(offer.getOrderId());
-		return Map.of("offerId", offerId, "status", "REJECTED");
+
+		Map<String, Object> response = new HashMap<String, Object>();
+		response.put("offerId", offerId);
+		response.put("offer_id", offerId);
+		response.put("status", "REJECTED");
+		return response;
 	}
 
-	// Send offer to next nearest rider, skipping riders who already got this order
+	// Send offer to next nearest online rider who has not tried this order yet
 	@Transactional
 	public void dispatchToNextRider(Long orderId) {
-		Order order = orderRepo.findById(orderId).orElse(null);
-		if (order == null || order.getRiderId() != null || order.getStatus() != OrderStatus.READY)
+		Optional<Order> foundOrder = orderRepo.findById(orderId);
+		if (foundOrder.isPresent() == false) {
 			return;
-		if (offerRepo.findByOrderIdAndStatus(orderId, "PENDING").isPresent())
+		}
+		Order order = foundOrder.get();
+
+		if (order.getRiderId() != null) {
 			return;
-
-		Restaurant restaurant = restaurantRepo.findById(order.getRestaurantId()).orElse(null);
-		if (restaurant == null || restaurant.getLat() == null || restaurant.getLng() == null)
+		}
+		if (order.getStatus() != OrderStatus.READY) {
 			return;
+		}
 
-		var triedRiderIds = offerRepo.findByOrderId(orderId).stream().map(RiderOffer::getRiderId).toList();
-
-		Point loc = new Point(restaurant.getLng(), restaurant.getLat());
-		Circle area = new Circle(loc, new Distance(10, Metrics.KILOMETERS));
-		var args = RedisGeoCommands.GeoRadiusCommandArgs.newGeoRadiusArgs().includeDistance().sortAscending();
-		var nearby = redisTemplate.opsForGeo().radius(RIDER_GEO_KEY, area, args);
-		if (nearby == null)
+		Optional<RiderOffer> pendingOffer = offerRepo.findByOrderIdAndStatus(orderId, "PENDING");
+		if (pendingOffer.isPresent()) {
 			return;
+		}
 
-		for (var r : nearby) {
-			Long riderId = Long.parseLong(r.getContent().getName());
-			if (triedRiderIds.contains(riderId))
+		Optional<Restaurant> foundRestaurant = restaurantRepo.findById(order.getRestaurantId());
+		if (foundRestaurant.isPresent() == false) {
+			return;
+		}
+		Restaurant restaurant = foundRestaurant.get();
+
+		if (restaurant.getLat() == null || restaurant.getLng() == null) {
+			return;
+		}
+
+		// Riders who already got this order once
+		List<RiderOffer> oldOffers = offerRepo.findByOrderId(orderId);
+		List<Long> triedRiderIds = new ArrayList<Long>();
+		for (RiderOffer oldOffer : oldOffers) {
+			triedRiderIds.add(oldOffer.getRiderId());
+		}
+
+		// Find riders within 10 km of the restaurant, nearest first
+		Point restaurantPoint = new Point(restaurant.getLng(), restaurant.getLat());
+		Distance distance = new Distance(10, Metrics.KILOMETERS);
+		Circle area = new Circle(restaurantPoint, distance);
+
+		RedisGeoCommands.GeoRadiusCommandArgs args = RedisGeoCommands.GeoRadiusCommandArgs.newGeoRadiusArgs();
+		args.includeDistance();
+		args.sortAscending();
+
+		GeoResults<RedisGeoCommands.GeoLocation<String>> nearby = redisTemplate.opsForGeo().radius(RIDER_GEO_KEY,
+				area, args);
+		if (nearby == null) {
+			return;
+		}
+
+		for (GeoResult<RedisGeoCommands.GeoLocation<String>> result : nearby) {
+			String memberName = result.getContent().getName();
+			Long riderId = Long.parseLong(memberName);
+
+			if (triedRiderIds.contains(riderId)) {
 				continue;
-			String last = redisTemplate.opsForValue().get(RIDER_LAST_SEEN_PREFIX + riderId);
-			if (last == null || Duration.between(Instant.parse(last), Instant.now()).getSeconds() > 60)
-				continue;
-			long active = offerRepo.countByRiderIdAndStatus(riderId, "PENDING")
-					+ orderRepo.findByRiderIdAndStatusIn(riderId, List.of(OrderStatus.PICKED_UP)).size();
-			if (active >= 2)
-				continue;
+			}
 
+			// Skip offline riders, no ping in last 60 seconds
+			String lastSeenText = redisTemplate.opsForValue().get(RIDER_LAST_SEEN_PREFIX + riderId);
+			if (lastSeenText == null) {
+				continue;
+			}
+			Instant lastSeen = Instant.parse(lastSeenText);
+			long secondsAgo = Duration.between(lastSeen, Instant.now()).getSeconds();
+			if (secondsAgo > 60) {
+				continue;
+			}
+
+			// Skip riders whose capacity is already full
+			int capacity = 2;
+			Optional<RiderProfile> foundRider = riderProfileRepo.findById(riderId);
+			if (foundRider.isPresent() && foundRider.get().getCapacity() != null) {
+				capacity = foundRider.get().getCapacity();
+			}
+
+			List<OrderStatus> activeStatuses = new ArrayList<OrderStatus>();
+			activeStatuses.add(OrderStatus.READY);
+			activeStatuses.add(OrderStatus.PICKED_UP);
+
+			long pendingCount = offerRepo.countByRiderIdAndStatus(riderId, "PENDING");
+			int activeCount = orderRepo.findByRiderIdAndStatusIn(riderId, activeStatuses).size();
+			if (pendingCount + activeCount >= capacity) {
+				continue;
+			}
+
+			// Create offer for this rider, valid for 30 seconds
 			RiderOffer offer = new RiderOffer();
 			offer.setOrderId(orderId);
 			offer.setRiderId(riderId);
