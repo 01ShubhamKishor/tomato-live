@@ -15,4 +15,6 @@ public interface RiderOfferRepository extends JpaRepository<RiderOffer, Long> {
 	long countByRiderIdAndStatus(Long riderId, String status);
 
 	List<RiderOffer> findByStatusAndExpiresAtBefore(String status, Instant time);
+	
+	long countByRiderIdAndStatusAndExpiresAtAfter(Long riderId, String status, Instant time);
 }

@@ -53,10 +53,10 @@ public class OrderService {
 	private CustomerProfileRepository customerRepo;
 
 	@Autowired
-	private RiderService riderService;
+	private DispatchWorker dispatchWorker;
 
 	@Transactional
-	public Map<String, Object> createOrder(String idempotencyKey, CreateOrderRequest req) {
+	public synchronized Map<String, Object> createOrder(String idempotencyKey, CreateOrderRequest req) {
 
 		if (idempotencyKey == null || idempotencyKey.isBlank()) {
 			throw new ApiException("Idempotency-Key header is required", HttpStatus.BAD_REQUEST);
@@ -198,8 +198,8 @@ public class OrderService {
 			order.setReadyAt(Instant.now());
 			orders.saveAndFlush(order);
 
-			// Send offer to the nearest online rider
-			riderService.dispatchToNextRider(order.getId());
+			// Put order in dispatch queue, worker will find the nearest rider
+			dispatchWorker.addOrder(order.getId());
 			return orderToMap(order);
 		}
 		if (nextStatus == OrderStatus.PICKED_UP) {

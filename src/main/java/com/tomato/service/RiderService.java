@@ -268,6 +268,10 @@ public class RiderService {
 	public Map<String, Object> getOffers(Long riderId) {
 		String role = getLoggedInUserRole();
 
+		if (role.equals("RIDER") == false && role.equals("ADMIN") == false) {
+			throw new ApiException("Access denied", HttpStatus.FORBIDDEN);
+		}
+
 		if (role.equals("RIDER")) {
 			Long myId = myProfileId();
 			if (riderId.equals(myId) == false) {
@@ -469,8 +473,8 @@ public class RiderService {
 			List<OrderStatus> activeStatuses = new ArrayList<OrderStatus>();
 			activeStatuses.add(OrderStatus.READY);
 			activeStatuses.add(OrderStatus.PICKED_UP);
-
-			long pendingCount = offerRepo.countByRiderIdAndStatus(riderId, "PENDING");
+			long pendingCount = offerRepo.countByRiderIdAndStatusAndExpiresAtAfter(riderId, "PENDING", Instant.now());
+			
 			int activeCount = orderRepo.findByRiderIdAndStatusIn(riderId, activeStatuses).size();
 			if (pendingCount + activeCount >= capacity) {
 				continue;
