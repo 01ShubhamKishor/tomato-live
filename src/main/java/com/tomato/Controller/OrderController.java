@@ -3,6 +3,9 @@ package com.tomato.Controller;
 import com.tomato.DTO.CreateOrderRequest;
 import com.tomato.DTO.OrderStatusUpdateRequest;
 import com.tomato.service.OrderService;
+
+import jakarta.validation.Valid;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,15 +23,15 @@ public class OrderController {
     @PostMapping
     public ResponseEntity<Map<String, Object>> create(
             @RequestHeader(value = "Idempotency-Key", required = false) String key,
-            @RequestBody CreateOrderRequest req) {
+           @Valid @RequestBody CreateOrderRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(orderService.createOrder(key, req));
     }
-
+    @PostMapping("/{id}/status")
     @PatchMapping("/{id}/status")
     public ResponseEntity<Map<String, Object>> updateStatus(
             @PathVariable Long id,
-            @RequestBody OrderStatusUpdateRequest body) {
+           @Valid @RequestBody OrderStatusUpdateRequest body) {
         return ResponseEntity.ok(orderService.updateOrderStatus(id, body));
     }
 

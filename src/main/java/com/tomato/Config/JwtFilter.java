@@ -21,12 +21,15 @@ public class JwtFilter extends OncePerRequestFilter {
 		String h = req.getHeader("Authorization");
 		if (h != null && h.startsWith("Bearer ")) {
 			String t = h.substring(7);
-			if (jwtUtil.valid(t)) {
-				String email = jwtUtil.getEmail(t);
-				String role = jwtUtil.getRole(t);
-				var auth = new UsernamePasswordAuthenticationToken(email, null,
-						List.of(new SimpleGrantedAuthority("ROLE_" + role)));
-				SecurityContextHolder.getContext().setAuthentication(auth);
+			try {
+				var claims = jwtUtil.parse(t);
+				String role = claims.get("role", String.class);
+				if (role != null) {
+					var auth = new UsernamePasswordAuthenticationToken(claims.getSubject(), null,
+							List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+					SecurityContextHolder.getContext().setAuthentication(auth);
+				}
+			} catch (Exception ignored) {
 			}
 		}
 		chain.doFilter(req, res);

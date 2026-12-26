@@ -25,6 +25,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     // Restaurant ke liye check: kya is rider ke paas restaurant ka active order hai?
     boolean existsByRestaurantIdAndRiderIdAndStatusIn(Long restaurantId, Long riderId, List<OrderStatus> statuses);
+    
+    long countByRiderIdAndStatusIn(Long riderId, List<OrderStatus> statuses);
 
     
     @Modifying

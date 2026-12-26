@@ -56,7 +56,7 @@ public class GlobalExceptionHandler {
 			return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", errorMessage));
 		}
 		return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-				.body(Map.of("error", "Transaction error: " + ex.getMessage()));
+				.body(Map.of("error", "Transaction error"));
 	}
 
 	// Handles JSON parse, invalid role, unknown field, and leading zero errors
@@ -89,6 +89,27 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(Exception.class)
 	public ResponseEntity<Map<String, String>> handleGenericException(Exception ex) {
 		return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-				.body(Map.of("error", "Internal server error: " + ex.getMessage()));
+	            .body(Map.of("error", "Internal server error"));
+	}
+	
+	@ExceptionHandler(IllegalArgumentException.class)
+	public ResponseEntity<Map<String, String>> handleIllegalArg(IllegalArgumentException ex) {
+	    return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", ex.getMessage()));
+	}
+
+	@ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+	public ResponseEntity<Map<String, String>> handleNotFound(Exception ex) {
+	    return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Endpoint not found"));
+	}
+
+	@ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
+	public ResponseEntity<Map<String, String>> handleMethod(Exception ex) {
+	    return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(Map.of("error", "Method not allowed"));
+	}
+	
+	@ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+	public ResponseEntity<Map<String, String>> handleDuplicate(Exception ex) {
+	    return ResponseEntity.status(HttpStatus.CONFLICT)
+	            .body(Map.of("error", "Resource already exists"));
 	}
 }

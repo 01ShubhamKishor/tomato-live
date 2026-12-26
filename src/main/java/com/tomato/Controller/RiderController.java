@@ -32,7 +32,7 @@ public class RiderController {
         return ResponseEntity.ok(riderService.getLocation(id));
     }
     
-    @PostMapping("/offers/{offerId}/accept")
+    @PostMapping("/{id}/offers/{offerId}/accept")
     public ResponseEntity<Map<String,Object>> acceptOffer(@PathVariable Long offerId) {
         return ResponseEntity.ok(riderService.acceptOffer(offerId));
     }

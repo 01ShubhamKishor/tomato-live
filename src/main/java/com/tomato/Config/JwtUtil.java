@@ -12,26 +12,33 @@ public class JwtUtil {
 	@Value("${jwt.secret}")
 	private String secret;
 
+	@Value("${app.jwtExpirationMs:86400000}")
+	private long expirationMs;
+
 	private SecretKey key() {
 		return Keys.hmacShaKeyFor(secret.getBytes());
 	}
 
 	public String generate(String email, String role) {
 		return Jwts.builder().subject(email).claim("role", role).setIssuedAt(new Date())
-				.setExpiration(new Date(System.currentTimeMillis() + 86400000)).signWith(key()).compact();
+				.setExpiration(new Date(System.currentTimeMillis() + expirationMs)).signWith(key()).compact();
+	}
+
+	public Claims parse(String t) {
+		return Jwts.parser().verifyWith(key()).build().parseSignedClaims(t).getPayload();
 	}
 
 	public String getEmail(String t) {
-		return Jwts.parser().verifyWith(key()).build().parseSignedClaims(t).getPayload().getSubject();
+		return parse(t).getSubject();
 	}
 
 	public String getRole(String t) {
-		return (String) Jwts.parser().verifyWith(key()).build().parseSignedClaims(t).getPayload().get("role");
+		return parse(t).get("role", String.class);
 	}
 
 	public boolean valid(String t) {
 		try {
-			Jwts.parser().verifyWith(key()).build().parseSignedClaims(t);
+			parse(t);
 			return true;
 		} catch (Exception e) {
 			return false;
