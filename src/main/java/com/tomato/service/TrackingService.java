@@ -111,6 +111,17 @@ public class TrackingService {
 		data.put("riderId", order.getRiderId());
 		data.put("rider_id", order.getRiderId());
 
+		// Fields are always present, null until a rider is assigned
+		data.put("lat", null);
+		data.put("lng", null);
+		data.put("riderLat", null);
+		data.put("riderLng", null);
+		data.put("distanceKm", null);
+		data.put("distance_km", null);
+		data.put("etaMinutes", null);
+		data.put("eta_minutes", null);
+		data.put("eta", null);
+
 		if (order.getRiderId() == null) {
 			data.put("riderStatus", "NOT_ASSIGNED");
 			return data;
@@ -138,8 +149,8 @@ public class TrackingService {
 		}
 
 		// Before pickup the rider is going to the restaurant, after pickup to the customer
-		double targetLat = order.getDeliveryLat();
-		double targetLng = order.getDeliveryLng();
+		double targetLat = order.getDeliveryLat() != null ? order.getDeliveryLat() : 0;
+		double targetLng = order.getDeliveryLng() != null ? order.getDeliveryLng() : 0;
 
 		if (order.getStatus() == OrderStatus.READY) {
 			Optional<Restaurant> foundRestaurant = restaurantRepo.findById(order.getRestaurantId());
