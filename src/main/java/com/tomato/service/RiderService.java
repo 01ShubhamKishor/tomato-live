@@ -455,11 +455,15 @@ public class RiderService {
 			// Skip offline riders, no ping in last 60 seconds
 			String lastSeenText = redisTemplate.opsForValue().get(RIDER_LAST_SEEN_PREFIX + riderId);
 			if (lastSeenText == null) {
+				// No ping record, take him out of the geo set
+				redisTemplate.opsForGeo().remove(RIDER_GEO_KEY, memberName);
 				continue;
 			}
 			Instant lastSeen = Instant.parse(lastSeenText);
 			long secondsAgo = Duration.between(lastSeen, Instant.now()).getSeconds();
 			if (secondsAgo > 60) {
+				// Silent for 60 seconds, he is offline, take him out of the geo set
+				redisTemplate.opsForGeo().remove(RIDER_GEO_KEY, memberName);
 				continue;
 			}
 
@@ -474,7 +478,7 @@ public class RiderService {
 			activeStatuses.add(OrderStatus.READY);
 			activeStatuses.add(OrderStatus.PICKED_UP);
 			long pendingCount = offerRepo.countByRiderIdAndStatusAndExpiresAtAfter(riderId, "PENDING", Instant.now());
-			
+
 			int activeCount = orderRepo.findByRiderIdAndStatusIn(riderId, activeStatuses).size();
 			if (pendingCount + activeCount >= capacity) {
 				continue;
@@ -490,5 +494,4 @@ public class RiderService {
 			offerRepo.save(offer);
 			break;
 		}
-	}
-}
+	}}
