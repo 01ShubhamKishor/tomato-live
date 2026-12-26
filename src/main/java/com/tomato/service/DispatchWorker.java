@@ -25,7 +25,7 @@ public class DispatchWorker {
 	// Ten worker threads, so ten orders find a rider at the same time
 	@PostConstruct
 	public void startWorker() {
-		for (int i = 0; i < 1; i++) { {
+		for (int i = 0; i < 1; i++) { 
 			Thread workerThread = new Thread(new Runnable() {
 				public void run() {
 					while (true) {
