@@ -36,4 +36,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     // Orders waiting for a rider, used by the retry scheduler
     List<Order> findByStatusAndRiderIdIsNull(OrderStatus status);
     
+    @Query("SELECT o.riderId, COUNT(o) FROM Order o WHERE o.riderId IN :ids AND o.status IN :statuses GROUP BY o.riderId")
+    List<Object[]> countActiveForRiders(@Param("ids") List<Long> ids, @Param("statuses") List<OrderStatus> statuses);
+    
 }

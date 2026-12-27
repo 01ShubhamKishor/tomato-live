@@ -391,6 +391,7 @@ public class RiderService {
 		return response;
 	}
 
+	
 	// Send offer to next nearest online rider who has not tried this order yet
 	@Transactional
 	public void dispatchToNextRider(Long orderId) {
@@ -444,43 +445,59 @@ public class RiderService {
 			return;
 		}
 
+		// Collect rider ids, nearest first, skipping riders who tried this order
+		List<Long> candidateIds = new ArrayList<Long>();
 		for (GeoResult<RedisGeoCommands.GeoLocation<String>> result : nearby) {
-			String memberName = result.getContent().getName();
-			Long riderId = Long.parseLong(memberName);
-
-			if (triedRiderIds.contains(riderId)) {
-				continue;
+			Long riderId = Long.parseLong(result.getContent().getName());
+			if (triedRiderIds.contains(riderId) == false) {
+				candidateIds.add(riderId);
 			}
+		}
+		if (candidateIds.isEmpty()) {
+			return;
+		}
 
-			// Skip offline riders, no ping in last 60 seconds
-			String lastSeenText = redisTemplate.opsForValue().get(RIDER_LAST_SEEN_PREFIX + riderId);
+		// One Redis call for every rider's last ping
+		List<String> lastSeenKeys = new ArrayList<String>();
+		for (Long riderId : candidateIds) {
+			lastSeenKeys.add(RIDER_LAST_SEEN_PREFIX + riderId);
+		}
+		List<String> lastSeenValues = redisTemplate.opsForValue().multiGet(lastSeenKeys);
+
+		// One query for pending offers, one for active orders
+		java.util.Map<Long, Long> pendingByRider = new java.util.HashMap<Long, Long>();
+		for (Object[] row : offerRepo.countPendingForRiders(candidateIds, Instant.now())) {
+			pendingByRider.put((Long) row[0], (Long) row[1]);
+		}
+
+		List<OrderStatus> activeStatuses = new ArrayList<OrderStatus>();
+		activeStatuses.add(OrderStatus.READY);
+		activeStatuses.add(OrderStatus.PICKED_UP);
+
+		java.util.Map<Long, Long> activeByRider = new java.util.HashMap<Long, Long>();
+		for (Object[] row : orderRepo.countActiveForRiders(candidateIds, activeStatuses)) {
+			activeByRider.put((Long) row[0], (Long) row[1]);
+		}
+
+		// Now pick the nearest online rider with free capacity, all in memory
+		for (int i = 0; i < candidateIds.size(); i++) {
+			Long riderId = candidateIds.get(i);
+
+			String lastSeenText = lastSeenValues.get(i);
 			if (lastSeenText == null) {
 				continue;
 			}
-			Instant lastSeen = Instant.parse(lastSeenText);
-			long secondsAgo = Duration.between(lastSeen, Instant.now()).getSeconds();
+			long secondsAgo = Duration.between(Instant.parse(lastSeenText), Instant.now()).getSeconds();
 			if (secondsAgo > 60) {
 				continue;
 			}
 
-			// Skip riders whose capacity is already full
-			int capacity = 2;
-			Optional<RiderProfile> foundRider = riderProfileRepo.findById(riderId);
-			if (foundRider.isPresent() && foundRider.get().getCapacity() != null) {
-				capacity = foundRider.get().getCapacity();
-			}
-
-			List<OrderStatus> activeStatuses = new ArrayList<OrderStatus>();
-			activeStatuses.add(OrderStatus.READY);
-			activeStatuses.add(OrderStatus.PICKED_UP);
-			long pendingCount = offerRepo.countByRiderIdAndStatusAndExpiresAtAfter(riderId, "PENDING", Instant.now());
-
-			int activeCount = orderRepo.findByRiderIdAndStatusIn(riderId, activeStatuses).size();
-			if (pendingCount + activeCount >= capacity) {
+			long pendingCount = pendingByRider.getOrDefault(riderId, 0L);
+			long activeCount = activeByRider.getOrDefault(riderId, 0L);
+			if (pendingCount + activeCount >= 2) {
 				continue;
 			}
 
-			// Create offer for this rider, valid for 30 seconds
 			RiderOffer offer = new RiderOffer();
 			offer.setOrderId(orderId);
 			offer.setRiderId(riderId);
@@ -491,4 +508,5 @@ public class RiderService {
 			break;
 		}
 	}
+	
 }
