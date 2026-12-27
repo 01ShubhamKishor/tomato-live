@@ -33,7 +33,7 @@ public class DispatchWorker {
 							Long orderId = queue.take();
 
 							// Small wait so the READY status is saved in DB first
-							Thread.sleep(200);
+//							Thread.sleep(200);
 
 							riderService.dispatchToNextRider(orderId);
 						} catch (Exception e) {
